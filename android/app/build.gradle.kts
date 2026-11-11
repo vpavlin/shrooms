@@ -30,6 +30,10 @@ android {
         // (ADR-088). Not armeabi-v7a or x86, for which there is no
         // liblogosdelivery: an APK with them would install and then not start.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+
+        // What only the Shrooms app has: the clipboard's share target and
+        // its Copy receiver (ADR-083). Off in Shrooms Agents below.
+        manifestPlaceholders["shroomsOnly"] = "true"
     }
 
     // Shrooms Agents' own key (docs/agents.md). Never in the repository:
@@ -74,6 +78,7 @@ android {
             // its prefs). Never published.
             isDebuggable = project.findProperty("debuggable") == "true"
             matchingFallbacks += "release"
+            manifestPlaceholders["shroomsOnly"] = "false"
         }
     }
 
