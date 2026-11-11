@@ -45,6 +45,9 @@ that every path, ADR and package symbol below (such as `agent.LocalAddr`) still 
 - **Last-good config**: `config.toml.last-good`, the config the daemon last
   started cleanly on. When an edit is refused it runs on that copy and
   `shrooms status` opens with `CONFIG REFUSED`. ADR-080.
+- **Clip**: a short text sent to named devices on one mesh (`shrooms copy`),
+  kept a day for picking up; a secret one is never written down.
+  `internal/clip`, `clip.Store`; ADR-083.
 
 ## Shrooms Agents
 
