@@ -83,6 +83,18 @@ bool makeDirs(const std::string& path, unsigned mode = 0700);
 bool request(const std::string& address, const std::string& method, const std::string& target,
              const std::string& body, int timeoutSec, std::string& out, std::string& err);
 
+/**
+ * Reads one session's event stream from after `after`, handing each event's
+ * JSON to onEvent (partial ones too), until the connection ends, stop() says
+ * so, or onEvent returns false. One connection: the caller reconnects, from
+ * the last seq it saw. False, with why, when the stream could not be opened.
+ * The Hub follows one session for the view; this is for a turn followed on
+ * its own, the document chat's (ADR-084).
+ */
+bool streamEvents(const std::string& address, const std::string& session, long long after,
+                  const std::function<bool()>& stop,
+                  const std::function<bool(const std::string&)>& onEvent, std::string& err);
+
 class Hub {
 public:
     ~Hub();

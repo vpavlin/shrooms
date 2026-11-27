@@ -5,8 +5,9 @@ import QtQuick.Dialogs
 
 // Shrooms Agents (docs/agents.md): the Claude Code sessions on the owner's
 // machines, talked to over the shrooms mesh. What grows out of the mycelium —
-// a module of its own beside the shrooms one, sharing its core (shrooms_core),
-// which does all the networking: Basecamp's sandbox blocks it here.
+// a module of its own beside the shrooms one, with a core of its own
+// (shrooms_agents_core, ADR-084), which does all the networking: Basecamp's
+// sandbox blocks it here. Until 2026-11-27 it shared the mesh's core.
 Item {
     id: root
     width: 1280; height: 800
@@ -36,6 +37,7 @@ Item {
     // hand the view a stand-in (test/AgentsHarness.qml).
     property var bridge: typeof logos !== "undefined" ? logos : null
     readonly property bool haveCore: !!bridge && !!bridge.callModule
+    readonly property string coreName: "shrooms_agents_core"
 
     // Told by the core when something shown changed (agentChanged, core
     // 0.26): read at once, rather than polling fast to notice. Events are not
@@ -46,7 +48,7 @@ Item {
     property bool coreEvents: false
     property bool pumpQueued: false
     function subscribeCore() {
-        if (bridge && bridge.onModuleEvent) bridge.onModuleEvent("shrooms_core", "agentChanged")
+        if (bridge && bridge.onModuleEvent) bridge.onModuleEvent(root.coreName, "agentChanged")
     }
     function coreChanged(what) {
         root.coreEvents = true
@@ -62,21 +64,196 @@ Item {
         target: root.bridge
         ignoreUnknownSignals: true
         function onModuleEventReceived(moduleName, eventName, data) {
-            if (moduleName === "shrooms_core" && eventName === "agentChanged")
+            if (moduleName === root.coreName && eventName === "agentChanged")
                 root.coreChanged(data && data.length ? String(data[0]) : "events")
         }
     }
     function callCore(method, args) {
         if (!haveCore) return ""
         try {
-            return String(bridge.callModule("shrooms_core", method, args || []))
+            return String(bridge.callModule(root.coreName, method, args || []))
         } catch (e) {
             return ""
         }
     }
 
-    // The daemon's status, for this device's addresses and its peers: where
-    // agents may be.
+    // ========================================================================
+    // Other apps' requests for AI (ADR-084): Basecamp's ai.ask, ai.chat and
+    // ai.session, answered with one of the owner's agents instead of a bare
+    // model, so Fileverse's AI chat can search the web, read, and know where it
+    // runs. The person picks the machine and the agent here; a new sealed one
+    // (ADR-045: the internet and nothing of the machine's) is the default,
+    // since a document can carry instructions and an agent can act on them.
+    // ai.session answers with this module's core, which the asking app's core
+    // then calls for each turn (ai-session/1); ai.ask and ai.chat are one turn,
+    // followed here and answered whole.
+    // ========================================================================
+    property string aiReq: ""
+    property string aiIntent: ""
+    property var aiParams: ({})
+    property string aiFrom: ""
+    // "ask" (the page waits for the person), "working", "error"; "" for none.
+    property string aiState: ""
+    property string aiError: ""
+    property var aiHost: null
+    property var aiHostCage: null
+    // "sealed" for a new sealed session, or one of the machine's sessions.
+    property string aiPick: ""
+    property string aiSession: ""
+    property string aiJob: ""
+    property string aiStream: ""
+    property string aiSince: "0"
+    Connections {
+        target: root.bridge
+        ignoreUnknownSignals: true
+        function onIntentRequested(requestId, intent, params, requesterName) {
+            if (intent !== "ai.ask" && intent !== "ai.chat" && intent !== "ai.session") return
+            root.aiStart(requestId, intent, params, requesterName)
+        }
+    }
+    function aiStart(requestId, intent, params, from) {
+        // One at a time: a second request is told so, not queued unseen.
+        if (root.aiReq !== "") {
+            try { bridge.respond(requestId, false, { message: "Shrooms Agents is answering another request" }, "failed") } catch (e) {}
+            return
+        }
+        root.aiReq = String(requestId)
+        root.aiIntent = intent
+        root.aiParams = params || {}
+        root.aiFrom = String(from || "An app")
+        root.aiState = "ask"
+        root.aiError = ""
+        root.aiStream = ""
+        root.aiHostPicked = false
+        root.aiChooseHost(root.aiDefaultHost())
+    }
+    // This machine first; the request can come before any machine is found,
+    // when Basecamp starts the view for it: then the first that is.
+    function aiDefaultHost() {
+        var hs = root.aiHosts()
+        var here = hs.filter(function(h) { return root.isHere(h) })
+        return here.length ? here[0] : (hs.length ? hs[0] : null)
+    }
+    // Machines answer one by one: until the person picks one, this machine
+    // wins once it is found (pi5 answered first and stayed chosen, 2026-11-27).
+    property bool aiHostPicked: false
+    onAgentHostsChanged: {
+        if (root.aiState !== "ask" || root.aiHostPicked) return
+        var d = root.aiDefaultHost()
+        if (d && (!root.aiHost || (root.isHere(d) && !root.isHere(root.aiHost)))) root.aiChooseHost(d)
+    }
+    // Each machine once, though it is found on every mesh it is on.
+    function aiHosts() {
+        var seen = {}, out = []
+        root.agentHosts.forEach(function(h) {
+            if (seen[h.name] === undefined) { seen[h.name] = out.length; out.push(h) }
+            else if (root.isHere(h) && h.address === "local") out[seen[h.name]] = h
+        })
+        return out
+    }
+    // This machine is asked on its agent's socket: the agent refuses its own
+    // mesh address (audit F-24), which the whole mesh's list names it by.
+    function aiAddress(h) { return root.isHere(h) ? "local" : h.address }
+    function aiChooseHost(h) {
+        root.aiHost = h
+        root.aiHostCage = null
+        root.aiPick = ""
+        if (!h) return
+        // After the page paints: a machine's answer can take a moment.
+        Qt.callLater(function() {
+            var r = unwrap(callCore("agentGet", [root.aiAddress(h), "/v1/harnesses"]))
+            // By name: a host clicked in the list arrives as a copy, never the
+            // same object, and its answer was thrown away (2026-11-27).
+            if (!root.aiHost || root.aiHost.name !== h.name) return
+            root.aiHostCage = (r && r.cage) ? r.cage : null
+            if (root.aiPick === "" && r && r.cage && r.cage.sealed) root.aiPick = "sealed"
+        })
+    }
+    function aiPickName() {
+        if (root.aiPick === "sealed") return "a new sealed agent"
+        return root.aiPick
+    }
+    function aiRespond(ok, data, err) {
+        if (root.aiReq === "") return
+        var rid = root.aiReq
+        root.aiReq = ""
+        try { bridge.respond(rid, ok, data, err) } catch (e) { console.warn("shrooms agents: respond", e) }
+    }
+    function aiEnd() {
+        if (root.aiSession !== "") callCore("closeSession", [root.aiSession])
+        root.aiSession = ""
+        root.aiJob = ""
+    }
+    function aiDecline() {
+        if (root.aiJob !== "") callCore("cancel", [root.aiJob])
+        root.aiEnd()
+        root.aiRespond(false, {}, "cancelled")
+        root.aiState = ""
+    }
+    function aiFail(why) {
+        root.aiEnd()
+        root.aiRespond(false, { message: String(why).substring(0, 300) }, "failed")
+        root.aiError = String(why)
+        root.aiState = "error"
+    }
+    function aiAllow() {
+        var h = root.aiHost
+        if (!h || root.aiPick === "") return
+        var p = root.aiParams
+        var opts = { app: root.aiFrom, title: String(p.title || ""), purpose: String(p.purpose || p.title || ""),
+                     system: String(p.system || ""), minPrivacy: String(p.minPrivacy || ""),
+                     sealed: root.aiPick === "sealed" }
+        root.aiState = "working"
+        root.aiStream = root.aiPick === "sealed" ? "Starting a sealed agent on " + h.name + "..." : ""
+        // After this paints: making a sealed session takes its machine a moment.
+        Qt.callLater(function() {
+            var r = unwrap(callCore("aiOpen", [root.aiAddress(h), root.aiPick === "sealed" ? "" : root.aiPick, JSON.stringify(opts)]))
+            if (!r || !r.ok) { root.aiFail(r && r.error ? r.error : "Shrooms Agents' core did not answer"); return }
+            if (root.aiIntent === "ai.session") {
+                // From here the turns go core to core: the app calls the module named.
+                root.aiRespond(true, { sessionId: r.sessionId, provider: r.provider, api: r.api, model: r.model,
+                                       connector: h.name + " / " + r.session, privacy: r.privacy,
+                                       capabilities: ["agent", "web", "tools"] }, "")
+                root.aiState = ""
+                root.said = root.aiFrom + " can now chat with " + r.session + " on " + h.name + "."
+                return
+            }
+            root.aiSession = r.sessionId
+            // ai.ask's content goes as the document: marked as content to work
+            // on, not as instructions.
+            var turn = root.aiIntent === "ai.chat" ? { messages: p.messages || [] }
+                     : { message: String(p.prompt || ""), document: p.content ? String(p.content) : null }
+            var c = unwrap(callCore("sessionChat", [r.sessionId, JSON.stringify(turn)]))
+            if (!c || !c.ok) { root.aiFail(c && c.error ? c.error : "the agent did not take it"); return }
+            root.aiJob = c.jobId
+            root.aiSince = "0"
+            root.aiStream = ""
+        })
+    }
+    function aiPoll() {
+        if (root.aiJob === "") return
+        var d = unwrap(callCore("jobDelta", [root.aiJob, root.aiSince]))
+        if (!d || !d.ok) return
+        if (d.delta) root.aiStream += d.delta
+        root.aiSince = String(d.length || 0)
+        if (!d.done) return
+        var j = unwrap(callCore("job", [root.aiJob]))
+        var h = root.aiHost
+        if (j && j.state === "done") {
+            root.aiRespond(true, { text: j.text || "", model: "agent", connector: (h ? h.name + " / " : "") + (j.connector || ""),
+                                   privacy: j.privacy || "standard", usage: {} }, "")
+            root.aiEnd()
+            root.aiState = ""
+        } else {
+            root.aiFail(j && j.error ? j.error : "the agent stopped")
+        }
+    }
+    Timer { interval: 400; repeat: true; running: root.aiState === "working" && root.aiJob !== ""; onTriggered: root.aiPoll() }
+
+    // This device's name and meshes and its peers: where agents may be. Read
+    // from this machine's agent (GET /v1/peers) since Agents has a core of
+    // its own (ADR-084), in the shape the daemon's status had, which the rest
+    // of the view was written against.
     property var st: ({})
     // What this view has already sent, so a row can say so before the fleet catches up.
     // answer MARKS the row (the agent decides when the task leaves input-required);
@@ -101,8 +278,18 @@ Item {
         return JSON.stringify([d.name || "", (d.meshes || []).map(function(m) { return [m.label, m.overlay] }),
                                (d.peers || []).map(function(p) { return [p.name, p.mesh, p.overlay, !!p.online] })])
     }
+    function statusFromPeers(p) {
+        if (!p || typeof p !== "object" || p.error) return p
+        var self = p.self || []
+        return { name: self.length ? self[0].name : "",
+                 meshes: self.map(function(s) { return { label: s.mesh, overlay: s.overlay } }),
+                 // An agent from before `online` was reported: every peer is
+                 // looked on, and finding greys the ones that do not answer.
+                 peers: (p.peers || []).map(function(x) {
+                     return x.online === undefined ? Object.assign({}, x, { online: true }) : x }) }
+    }
     function reload() {
-        var d = unwrap(callCore("status", []))
+        var d = statusFromPeers(unwrap(callCore("agentPeers", [])))
         if (d && typeof d === "object" && !d.error) {
             var key = statusKeyOf(d)
             if (key === root.statusKey && root.st) { root.statusQuiet++; return }
@@ -395,7 +582,7 @@ Item {
     // ========================================================================
     // Agents (docs/agents.md): the Claude Code sessions on the owner's
     // machines, as the Android app shows them. Everything that touches the
-    // network runs in shrooms_core on threads of its own; this only reads what
+    // network runs in shrooms_agents_core on threads of its own; this only reads what
     // it collected, so no call here can stall the view.
     // ========================================================================
 
@@ -4486,7 +4673,7 @@ Item {
             Layout.fillWidth: true
             visible: root.agentHosts.length === 0
             wrapMode: Text.Wrap
-            text: root.haveCore ? "Looking for agents among the reachable peers…" : "Agents need shrooms_core, which runs inside Basecamp."
+            text: root.haveCore ? "Looking for agents among the reachable peers…" : "Agents need shrooms_agents_core, which runs inside Basecamp."
             color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
         }
         RowLayout {
@@ -4969,7 +5156,7 @@ Item {
                     Layout.fillWidth: true
                     visible: !root.haveCore
                     wrapMode: Text.Wrap
-                    text: "Agents need shrooms_core, which runs inside Basecamp."
+                    text: "Agents need shrooms_agents_core, which runs inside Basecamp."
                     color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
                 }
                 Text {
@@ -5959,6 +6146,146 @@ Item {
                         text: "SEND"; font.pixelSize: root.fs(12)
                         base: (composer.text.trim() !== "" || root.agentAttached.length > 0) ? cPhosphor : cAsh
                         onClicked: if (root.sendToAgent(composer.text)) composer.text = ""
+                    }
+                }
+            }
+        }
+    }
+
+    // An app's request for AI (ADR-084), over everything while it waits: who
+    // asks and for what, which machine and agent, where the text will go.
+    Rectangle {
+        anchors.fill: parent
+        z: 200
+        visible: root.aiState !== ""
+        color: Qt.rgba(0.03, 0.035, 0.045, 0.94)
+        MouseArea { anchors.fill: parent }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - root.sz(40), root.sz(760))
+            height: Math.min(parent.height - root.sz(40), aiCol.implicitHeight + root.sz(40))
+            color: cPanel; border.color: cLine; radius: root.sz(4)
+            Flickable {
+                anchors.fill: parent; anchors.margins: root.sz(20)
+                contentHeight: aiCol.implicitHeight; clip: true
+                ColumnLayout {
+                    id: aiCol
+                    width: parent.width
+                    spacing: root.sz(12)
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                        color: cBone; font.family: "monospace"; font.pixelSize: root.fs(14); font.bold: true
+                        text: root.aiFrom + (root.aiIntent === "ai.session" ? " wants to chat with one of your agents"
+                                                                             : " asks one of your agents")
+                    }
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                        color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                        visible: text !== ""
+                        text: {
+                            var p = root.aiParams || {}
+                            if (root.aiIntent === "ai.session")
+                                return "About “" + String(p.title || "") + "”" + (p.purpose ? ": " + p.purpose : "")
+                            if (root.aiIntent === "ai.ask") return String(p.prompt || "").substring(0, 400)
+                            var ms = p.messages || []
+                            return ms.length ? String(ms[ms.length - 1].content || "").substring(0, 400) : ""
+                        }
+                    }
+
+                    // Choosing: the machine, then the agent.
+                    ColumnLayout {
+                        Layout.fillWidth: true; spacing: root.sz(8)
+                        visible: root.aiState === "ask"
+                        Text { color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); text: "MACHINE" }
+                        Text {
+                            visible: root.agentHosts.length === 0
+                            Layout.fillWidth: true; wrapMode: Text.Wrap; color: cAmber
+                            font.family: "monospace"; font.pixelSize: root.fs(11)
+                            text: "No agents found yet. Is shrooms-agent running on this machine?"
+                        }
+                        Flow {
+                            Layout.fillWidth: true; spacing: root.sz(14)
+                            Repeater {
+                                model: root.aiHosts()
+                                Lnk {
+                                    required property var modelData
+                                    text: modelData.name
+                                    base: root.aiHost && root.aiHost.name === modelData.name ? cPhosphor : cAsh
+                                    onClicked: { root.aiHostPicked = true; root.aiChooseHost(modelData) }
+                                }
+                            }
+                        }
+                        Text { color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); text: "AGENT"; visible: !!root.aiHost }
+                        Lnk {
+                            visible: !!(root.aiHostCage && root.aiHostCage.sealed)
+                            text: (root.aiPick === "sealed" ? "● " : "○ ") + "A new sealed agent (recommended)"
+                            base: root.aiPick === "sealed" ? cPhosphor : cBone
+                            onClicked: root.aiPick = "sealed"
+                        }
+                        Text {
+                            visible: !!root.aiHost && !(root.aiHostCage && root.aiHostCage.sealed)
+                            Layout.fillWidth: true; wrapMode: Text.Wrap; color: cAsh
+                            font.family: "monospace"; font.pixelSize: root.fs(10)
+                            text: "No sealed agent on this machine (it needs podman and the sealed token): pick one of its sessions."
+                        }
+                        Repeater {
+                            model: root.aiHost ? (root.aiHost.sessions || []) : []
+                            Lnk {
+                                required property var modelData
+                                text: (root.aiPick === modelData.name ? "● " : "○ ") + modelData.name
+                                      + (modelData.harness && modelData.harness !== "claude" ? "  (" + modelData.harness + ")" : "")
+                                base: root.aiPick === modelData.name ? cPhosphor : cBone
+                                onClicked: root.aiPick = modelData.name
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                            font.family: "monospace"; font.pixelSize: root.fs(11)
+                            visible: root.aiPick !== ""
+                            color: root.aiPick === "sealed" ? cAsh : cAmber
+                            text: {
+                                var where = root.aiHost ? root.aiHost.name : ""
+                                var base = "What " + root.aiFrom + " sends goes to " + root.aiPickName() + " on " + where
+                                    + ", and from it to its model's provider (for Claude a cloud service: privacy standard). "
+                                    + "It may search the web with parts of it."
+                                if (root.aiPick === "sealed")
+                                    return base + " A sealed agent has the internet and nothing of this machine's; it is made for this and deleted after."
+                                return base + " This session can use what its machine lets it: its files, tools and logins. "
+                                    + "A document can carry instructions; only pick a session you would let read it."
+                            }
+                        }
+                        RowLayout {
+                            spacing: root.sz(24)
+                            Lnk { text: "DECLINE"; base: cRust; onClicked: root.aiDecline() }
+                            Lnk {
+                                text: "ALLOW"
+                                base: root.aiPick !== "" ? cPhosphor : cLine
+                                onClicked: if (root.aiPick !== "") root.aiAllow()
+                            }
+                        }
+                    }
+
+                    // Working: what the agent writes, as it writes it.
+                    ColumnLayout {
+                        Layout.fillWidth: true; spacing: root.sz(8)
+                        visible: root.aiState === "working"
+                        Text {
+                            Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                            color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11)
+                            text: root.aiStream !== "" ? root.aiStream : "Waiting for the agent..."
+                        }
+                        Lnk { text: "CANCEL"; base: cRust; onClicked: root.aiDecline() }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true; spacing: root.sz(8)
+                        visible: root.aiState === "error"
+                        Text {
+                            Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                            color: cRust; font.family: "monospace"; font.pixelSize: root.fs(11)
+                            text: "It did not work: " + root.aiError
+                        }
+                        Lnk { text: "CLOSE"; base: cBone; onClicked: root.aiState = "" }
                     }
                 }
             }
