@@ -812,6 +812,10 @@ func (m *Manager) prepareCage(s *Session, bin string) (*cageRun, error) {
 	if err := m.startCageProxy(s, name); err != nil {
 		return nil, fmt.Errorf("the cage's socket to its agent: %w", err)
 	}
+	// What the cage mounts must still be there for a cage made earlier: a
+	// sealed one mounts uploads/<session>, which the uploads' pruning once
+	// removed when empty, and the cage could not start again (2026-11-27).
+	os.MkdirAll(filepath.Join(m.dir, "uploads", s.Name()), 0o700)
 	if err := c.startCage(ctx, name); err != nil {
 		return nil, err
 	}
