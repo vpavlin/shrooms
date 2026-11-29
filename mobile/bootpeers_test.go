@@ -11,6 +11,12 @@ import (
 
 const vpsBoot = "/ip4/128.140.55.128/tcp/30304/p2p/16Uiu2HAmNQQC8L8T55KoLiCRD75bSDehn2evQ1vEEG8test"
 
+// The public fleet as we carry it (ADR-085), which comes before what was
+// learned: a phone's library holds the keys rotated out on 2026-11-27.
+func withFleet(learned ...string) []string {
+	return append(state.EntryNodesFor(state.Config{Preset: state.DefaultPreset}), learned...)
+}
+
 // The phone never used the delivery addresses mesh Core nodes publish. On
 // 2026-10-01, with five of six public fleet nodes down after the v0.39 rollout,
 // desktops got back in through the VPS's own delivery node while a phone that
@@ -31,8 +37,8 @@ func TestThePhoneStartsFromAddressesItLearned(t *testing.T) {
 	}
 
 	got := sharedNodeConfig(cfgPath)["entryNodes"]
-	if !reflect.DeepEqual(got, []string{vpsBoot}) {
-		t.Errorf("entryNodes = %v, want the learned VPS address", got)
+	if !reflect.DeepEqual(got, withFleet(vpsBoot)) {
+		t.Errorf("entryNodes = %v, want the fleet and the learned VPS address", got)
 	}
 
 	// Start builds its own node the same way.
@@ -40,8 +46,8 @@ func TestThePhoneStartsFromAddressesItLearned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := nodeConfig(cfg, learnedBootPeers(st2)...)["entryNodes"]; !reflect.DeepEqual(got, []string{vpsBoot}) {
-		t.Errorf("Start's entryNodes = %v, want the learned VPS address", got)
+	if got := nodeConfig(cfg, learnedBootPeers(st2)...)["entryNodes"]; !reflect.DeepEqual(got, withFleet(vpsBoot)) {
+		t.Errorf("Start's entryNodes = %v, want the fleet and the learned VPS address", got)
 	}
 }
 
@@ -55,18 +61,19 @@ func TestANewPhoneStartsFromTheInvitesAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := secret.URIWithBoot(vpsBoot)
-	if got := sharedNodeConfig(cfgPath, invite.BootFromToken(token))["entryNodes"]; !reflect.DeepEqual(got, []string{vpsBoot}) {
-		t.Errorf("entryNodes = %v, want the invite's address", got)
+	if got := sharedNodeConfig(cfgPath, invite.BootFromToken(token))["entryNodes"]; !reflect.DeepEqual(got, withFleet(vpsBoot)) {
+		t.Errorf("entryNodes = %v, want the fleet and the invite's address", got)
 	}
 }
 
-// Nothing learned and no hint: no entryNodes at all, so the library uses the
-// preset's fleet exactly as before. Adding ours must never be the only way in.
+// Nothing learned and no hint: the fleet's current addresses only, which the
+// library adds to the preset's own list (ADR-085). Ours must never be the only
+// way in, and nothing learned is not one.
 func TestWithNothingLearnedThePresetIsUntouched(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath, _ := paths(dir)
 	c := sharedNodeConfig(cfgPath, "")
-	if _, set := c["entryNodes"]; set {
-		t.Errorf("entryNodes set to %v with nothing learned; the preset should stand alone", c["entryNodes"])
+	if got := c["entryNodes"]; !reflect.DeepEqual(got, withFleet()) {
+		t.Errorf("entryNodes = %v with nothing learned; want the fleet's current addresses alone", got)
 	}
 }
