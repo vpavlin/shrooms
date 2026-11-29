@@ -8,8 +8,8 @@ agents"); built.
 A Delivery node bootstraps from its preset's entry nodes, compiled into
 liblogosdelivery, and from what our machines published (ADR-031), which a node
 can only use when it starts. On 2026-11-27 the logos.test fleet's keys were
-rotated (logos-delivery #4874, #4875): the same six hosts, new peer IDs, and a
-second port each, twelve addresses in all. Our libraries, the desktops' and the
+rotated (logos-delivery #4874, #4875): the same six hosts, new peer IDs (and
+Kademlia bootstrap nodes on a second port, which are not entry nodes). Our libraries, the desktops' and the
 phone's vendored one, carried the old IDs, so every bootstrap dial reached the
 right machine and failed its identity check.
 
@@ -29,7 +29,7 @@ followed the rotation.
   it, so the stale ones cost a failed dial each and nothing else.
 - Taken from upstream's `networks_config.nim` (master 686d3b78). When the fleet
   rotates again, update the list from there.
-- Until a build carries this, a machine can be unblocked with the same twelve
+- Until a build carries this, a machine can be unblocked with the same six
   addresses in `entry_nodes` in its config and a restart of its daemon.
 
 ## Consequences

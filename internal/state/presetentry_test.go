@@ -17,8 +17,8 @@ func TestEntryNodesFor(t *testing.T) {
 	if got := EntryNodesFor(Config{Preset: "logos.dev", EntryNodes: []string{mine}}); len(got) != 1 {
 		t.Errorf("another preset got the logos.test fleet: %v", got)
 	}
-	if got := EntryNodesFor(Config{Preset: DefaultPreset}); len(got) != 12 {
-		t.Errorf("the default preset has %d current entry nodes, want 12", len(got))
+	if got := EntryNodesFor(Config{Preset: DefaultPreset}); len(got) != 6 {
+		t.Errorf("the default preset has %d current entry nodes, want 6", len(got))
 	}
 	// The rotation that made this: none of the old IDs may come back.
 	for _, e := range EntryNodesFor(Config{Preset: "logos.test"}) {
