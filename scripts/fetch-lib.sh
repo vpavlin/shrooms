@@ -18,7 +18,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 REPO=${REPO:-vpavlin/shrooms}
-TAG=${DEPS_TAG:-deps-v3}
+TAG=${DEPS_TAG:-deps-v4}
 # Which prebuilt to fetch. Both architectures are published as release assets, so
 # this is the only thing that differs between them — the amd64 image, the tests and
 # the end-to-end jobs all take this path, and arm64 does now too.

@@ -58,7 +58,8 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/shrooms-agent ./cmd/shrooms-agent
 # Not "|| true" on the build itself. It used to be, which meant a failed
 # compile produced a successful layer with no binary in it, and the error
 # surfaced three stages later as "/out/shrooms: not found".
-# TAGS=ld040 builds the binding for v0.40 (ADR-071); empty is the July one.
+# Empty builds the v0.40+ binding (the default since 2026-11-30); TAGS=legacy
+# builds the July one (ADR-071).
 ARG TAGS=
 RUN if [ "$TARGETARCH" = arm64 ] && [ "$BUILDARCH" != arm64 ]; then export CC=aarch64-linux-gnu-gcc; fi; \
     go build -trimpath ${TAGS:+-tags $TAGS} \
