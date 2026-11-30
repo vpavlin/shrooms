@@ -37,7 +37,7 @@ number appears, its source is named.
 | [025](025-control-from-a-desktop-app.md) | Control from a desktop app | accepted; settings, mesh on/off, joining and leaving built |
 | [026](026-announce-what-is-bound.md) | Announce what is bound to the mesh address | accepted; built, off by default |
 | [027](027-punching-through-the-relay.md) | Punch through the relay we already have | proposed; reviewed 2026-11-08 — conditions recorded; probe bounds, the two-way roam rule and NAT diagnostics built ahead of the decision, which waits on measuring |
-| [028](028-when-the-fleet-turns-on-rln.md) | When the fleet turns on RLN | proposed; nothing to build yet, two questions to ask |
+| [028](028-when-the-fleet-turns-on-rln.md) | When the fleet turns on RLN | amended by ADR-086: memberships for every device, from a gifter Shrooms runs |
 | [029](029-disco-proves-the-device.md) | Disco proves the device, not just the mesh | accepted; the first half of Phase 4 |
 | [030](030-tailscale-shaped-not-tor-shaped.md) | Tailscale-shaped, not Tor-shaped | accepted; scopes four design notes |
 | [031](031-bootstrap-from-the-mesh-itself.md) | Bootstrap from the mesh itself | proposed; after five of six fleet entry nodes refused |
@@ -91,3 +91,4 @@ number appears, its source is named.
 | [082](082-daemons-update-themselves-daily.md) | Daemons update themselves daily, and roll back | accepted; built — `install.sh` adds `shrooms-update.timer` (random time per machine): pull, restart only on a new image, roll back to a `rollback-<date>` tag if `shrooms status` does not answer within two minutes, skip a refused image |
 | [084](084-agents-answer-basecamp-ai-intents.md) | Shrooms Agents answers Basecamp's AI intents, from a core of its own | accepted; built, ran live with Fileverse — `shrooms_agents_core` split from `shrooms_core`; the view provides `ai.ask`/`ai.chat`/`ai.session`, the core serves `ai-session/1` over agent sessions, a sealed cage by default |
 | [085](085-we-carry-the-fleets-current-entry-nodes.md) | We carry the public fleet's current entry nodes | accepted; built — `state.EntryNodesFor`: configured, then logos.test's six current entry nodes (keys rotated 2026-11-27), added to the library's stale preset by the daemon, the phone and `shrooms invite` |
+| [086](086-rln-memberships-from-a-gifter-in-shrooms.md) | RLN memberships for every device, from a gifter Shrooms runs | accepted; stage 1 (logos-delivery with the RLN plugin) next — join asks the mesh's gifter with the device's credential; the admin funds one wallet |
