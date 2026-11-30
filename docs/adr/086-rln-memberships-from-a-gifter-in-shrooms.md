@@ -35,6 +35,11 @@ jimmy-crib/vpavlin runs:
   library (logos-delivery 7a3a064b, July) predates the plugin, so our daemon
   cannot publish with a membership yet.
 - Our traffic is about 14 messages per device per 600 s epoch: well inside 100.
+- **The testnet is moving to LEZ v0.4** (noted the same day): its sequencer went
+  dark on 2026-11-30 as `rln_lez_module` 6.2.2 listed only the `devnet-0.4-relay`
+  registry (`GZFUHLEc…`: rate 100–600, 10000 per rate unit, 30 days plus 7 of
+  grace). The v0.3.1 registry above, and perhaps the gifter payer's balance
+  (estimated 20–30 memberships left, unchecked), go with it. We build on v0.4.
 
 ## Decision
 
@@ -58,8 +63,9 @@ jimmy-crib/vpavlin runs:
      since October (new C ABI, metric names, QUIC, an Android build), which also
      ends ADR-085's stale entry nodes.
   2. A two-machine lab mesh: the daemon's plugin backed by Basecamp's RLN modules
-     in a Logos Core process beside it; memberships from the Bubble gifter
-     through an allowlist vector (two, about 150M units).
+     in a Logos Core process beside it; memberships from the Bubble gifter, moved
+     to the v0.4 registry, through its built-in `peer-allowlist` vector (the
+     libp2p IDs of the two allocation clients, which get fixed keys).
   3. Proofs on announces, and one validating relay of ours dropping a device
      over its rate.
   4. The gifter in Shrooms with the credential vector, and join and renewal
