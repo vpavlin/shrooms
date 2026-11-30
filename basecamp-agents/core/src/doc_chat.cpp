@@ -209,6 +209,13 @@ bool TurnReader::feedOne(const std::string& eventJson)
     if (type == "assistant" && data.contains("message") && data["message"].is_object()) {
         const json& content = data["message"].contains("content") ? data["message"]["content"] : json();
         if (content.is_array()) {
+            // The answer, should the harness's result not carry it: pi's does
+            // not (its agent_end becomes a result with no text), and a pi
+            // session's turn came back empty to Fileverse (2026-11-30).
+            std::string said;
+            for (const auto& b : content)
+                if (b.is_object() && b.value("type", "") == "text") said += b.value("text", "");
+            if (said.find_first_not_of(" \t\r\n") != std::string::npos) lastText_ = said;
             for (const auto& b : content) {
                 if (!b.is_object()) continue;
                 std::string bt = b.value("type", "");
@@ -244,9 +251,15 @@ bool TurnReader::feedOne(const std::string& eventJson)
     if (type == "result") {
         done = true;
         text = data.contains("result") && data["result"].is_string() ? data["result"].get<std::string>() : "";
+        if (text.empty()) text = lastText_;
         if (data.value("is_error", false) || (data.contains("subtype") && data.value("subtype", "") != "success")) {
             failed = true;
             error = text.empty() ? data.value("subtype", "the turn failed") : text;
+        } else if (text.find_first_not_of(" \t\r\n") == std::string::npos) {
+            // Said nothing at all: an error the person can read, not an empty
+            // answer that looks like the app broke.
+            failed = true;
+            error = "the agent finished without an answer";
         }
         return false;
     }

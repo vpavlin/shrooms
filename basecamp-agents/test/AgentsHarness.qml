@@ -279,6 +279,8 @@ Item {
                     return JSON.stringify({ next: upto, more: upto < top.events.length, connected: true, error: "",
                                             events: after >= top.events.length ? [] : top.events.slice(after, upto) })
                 }
+                if (method === "agentGet" && String(args[1]) === "/v1/harnesses" && top.aiDown)
+                    return JSON.stringify({ error: "agent", detail: "cannot reach fdb0::1: connection timed out" })
                 if (method === "agentGet" && String(args[1]) === "/v1/harnesses") return JSON.stringify({ harnesses: [
                     { name: "claude", title: "Claude Code", caps: { approve: true, takeover: true } },
                     { name: "pi", title: "pi", caps: { approve: false, takeover: false } } ],
@@ -1109,6 +1111,7 @@ Item {
     // this module's core for the turns, on a new sealed agent; then an ai.ask,
     // on one of the machine's own sessions, followed to its answer here.
     property bool aiSealed: false
+    property bool aiDown: false
     property var aiTurns: []
     property int aiPolls: 0
     property var aiOpened: []
@@ -1137,10 +1140,20 @@ Item {
             } else if (top.aiStep === 7) {
                 view.aiPick = view.aiHost.sessions[0].name
                 view.aiAllow()
-            } else if (top.aiStep >= 9 && (b.responses.length >= 2 || top.aiStep > 40)) {
+            } else if (top.aiStep >= 9 && top.aiStep < 50 && (b.responses.length >= 2 || top.aiStep > 40)) {
                 var r2 = b.responses.length > 1 ? b.responses[1] : null
                 console.error("AIASK " + (r2 ? r2.rid + " " + r2.ok + " " + r2.data.text + " " + r2.data.privacy : "none")
                               + " turn=" + top.aiTurns.join(";") + " closed=" + top.aiClosed.join(",") + " state=" + view.aiState + "|END")
+                // A machine that cannot be reached: said, and Allow does nothing.
+                top.aiDown = true
+                b.intentRequested("r3", "ai.ask", { prompt: "Hello" }, "fileverse")
+                top.aiStep = 50
+            } else if (top.aiStep === 52) {
+                var before = b.responses.length
+                view.aiPick = "sealed"
+                view.aiAllow()
+                console.error("AIDOWN down=" + (view.aiHostDown !== "") + " state=" + view.aiState + " answered=" + (b.responses.length - before) + "|END")
+                view.aiDecline()
                 top.aiDone = true
                 if (top.quitWanted && top.narrowDone) Qt.quit()
             }

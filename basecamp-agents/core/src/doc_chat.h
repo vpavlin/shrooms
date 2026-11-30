@@ -69,6 +69,7 @@ private:
     std::string id_;
     bool sawPartial_ = false; // this message's text already came as pieces
     bool needBreak_ = false;  // a tool note was last: the next text is a new paragraph
+    std::string lastText_;    // the text of the newest assistant message that had any
 };
 
 /** The privacy tiers, worst to best, as AI Gateway names them. */

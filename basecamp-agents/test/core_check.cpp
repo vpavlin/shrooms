@@ -87,6 +87,20 @@ static void pieces()
     b.feed(R"({"seq":1,"kind":"message","data":{"id":"doc-2"}})");
     CHECK(!b.feed(R"({"seq":2,"kind":"stopped","data":{"reason":"killed"}})") && b.failed && has(b.error, "killed"),
           "%s", b.error.c_str());
+
+    // pi: its result carries no text, so the answer is the last thing it
+    // wrote (a pi session came back empty to Fileverse, 2026-11-30).
+    TurnReader pi("doc-3");
+    pi.feed(R"({"seq":1,"kind":"message","data":{"id":"doc-3"}})");
+    pi.feed(R"({"seq":2,"kind":"claude","data":{"type":"assistant","message":{"content":[{"type":"text","text":"Let me check."},{"type":"tool_use","name":"bash","input":{}}]}}})");
+    pi.feed(R"({"seq":3,"kind":"claude","data":{"type":"assistant","message":{"content":[{"type":"text","text":"Hello, friends!"}]}}})");
+    pi.feed(R"({"seq":4,"kind":"claude","data":{"type":"result","subtype":"success","session_id":"x"}})");
+    CHECK(pi.done && !pi.failed && pi.text == "Hello, friends!", "%s / %s", pi.text.c_str(), pi.error.c_str());
+    // And a turn that said nothing at all is an error, not an empty answer.
+    TurnReader mute("doc-4");
+    mute.feed(R"({"seq":1,"kind":"message","data":{"id":"doc-4"}})");
+    mute.feed(R"({"seq":2,"kind":"claude","data":{"type":"result","subtype":"success"}})");
+    CHECK(mute.done && mute.failed && has(mute.error, "without an answer"), "%s", mute.error.c_str());
 }
 
 static std::string waitDone(ShroomsAgentsCoreImpl& core, const std::string& jobId, std::string& streamed)

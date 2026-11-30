@@ -97,6 +97,8 @@ Item {
     property string aiError: ""
     property var aiHost: null
     property var aiHostCage: null
+    // Why the picked machine cannot be asked from here, or "".
+    property string aiHostDown: ""
     // "sealed" for a new sealed session, or one of the machine's sessions.
     property string aiPick: ""
     property string aiSession: ""
@@ -142,12 +144,17 @@ Item {
         var d = root.aiDefaultHost()
         if (d && (!root.aiHost || (root.isHere(d) && !root.isHere(root.aiHost)))) root.aiChooseHost(d)
     }
-    // Each machine once, though it is found on every mesh it is on.
+    // Each machine once, though it is found on every mesh it is on: this
+    // machine's own socket first, then an address that answers. Picking the
+    // first address found sent a turn from home down an office route that did
+    // not work, and Fileverse got nothing back (2026-11-30).
+    function aiHostRank(h) { return (h.address === "local" ? 0 : 2) + (root.hostReachable(h) ? 0 : 4) }
     function aiHosts() {
         var seen = {}, out = []
         root.agentHosts.forEach(function(h) {
-            if (seen[h.name] === undefined) { seen[h.name] = out.length; out.push(h) }
-            else if (root.isHere(h) && h.address === "local") out[seen[h.name]] = h
+            var i = seen[h.name]
+            if (i === undefined) { seen[h.name] = out.length; out.push(h) }
+            else if (root.aiHostRank(h) < root.aiHostRank(out[i])) out[i] = h
         })
         return out
     }
@@ -157,6 +164,7 @@ Item {
     function aiChooseHost(h) {
         root.aiHost = h
         root.aiHostCage = null
+        root.aiHostDown = ""
         root.aiPick = ""
         if (!h) return
         // After the page paints: a machine's answer can take a moment.
@@ -165,6 +173,10 @@ Item {
             // By name: a host clicked in the list arrives as a copy, never the
             // same object, and its answer was thrown away (2026-11-27).
             if (!root.aiHost || root.aiHost.name !== h.name) return
+            if (!r || r.error) {
+                root.aiHostDown = (r && (r.detail || r.error)) ? String(r.detail || r.error) : "it does not answer"
+                return
+            }
             root.aiHostCage = (r && r.cage) ? r.cage : null
             if (root.aiPick === "" && r && r.cage && r.cage.sealed) root.aiPick = "sealed"
         })
@@ -198,7 +210,7 @@ Item {
     }
     function aiAllow() {
         var h = root.aiHost
-        if (!h || root.aiPick === "") return
+        if (!h || root.aiPick === "" || root.aiHostDown !== "") return
         var p = root.aiParams
         var opts = { app: root.aiFrom, title: String(p.title || ""), purpose: String(p.purpose || p.title || ""),
                      system: String(p.system || ""), minPrivacy: String(p.minPrivacy || ""),
@@ -6210,26 +6222,34 @@ Item {
                                 Lnk {
                                     required property var modelData
                                     text: modelData.name
-                                    base: root.aiHost && root.aiHost.name === modelData.name ? cPhosphor : cAsh
+                                    base: root.aiHost && root.aiHost.name === modelData.name ? cPhosphor
+                                          : root.hostReachable(modelData) ? cAsh : cLine
                                     onClicked: { root.aiHostPicked = true; root.aiChooseHost(modelData) }
                                 }
                             }
                         }
-                        Text { color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); text: "AGENT"; visible: !!root.aiHost }
+                        Text {
+                            visible: root.aiHostDown !== ""
+                            Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; color: cRust
+                            font.family: "monospace"; font.pixelSize: root.fs(11)
+                            text: "Can't reach " + (root.aiHost ? root.aiHost.name : "it") + " from here right now ("
+                                  + root.aiHostDown + "). Pick another machine."
+                        }
+                        Text { color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); text: "AGENT"; visible: !!root.aiHost && root.aiHostDown === "" }
                         Lnk {
-                            visible: !!(root.aiHostCage && root.aiHostCage.sealed)
+                            visible: root.aiHostDown === "" && !!(root.aiHostCage && root.aiHostCage.sealed)
                             text: (root.aiPick === "sealed" ? "● " : "○ ") + "A new sealed agent (recommended)"
                             base: root.aiPick === "sealed" ? cPhosphor : cBone
                             onClicked: root.aiPick = "sealed"
                         }
                         Text {
-                            visible: !!root.aiHost && !(root.aiHostCage && root.aiHostCage.sealed)
+                            visible: !!root.aiHost && root.aiHostDown === "" && !(root.aiHostCage && root.aiHostCage.sealed)
                             Layout.fillWidth: true; wrapMode: Text.Wrap; color: cAsh
                             font.family: "monospace"; font.pixelSize: root.fs(10)
                             text: "No sealed agent on this machine (it needs podman and the sealed token): pick one of its sessions."
                         }
                         Repeater {
-                            model: root.aiHost ? (root.aiHost.sessions || []) : []
+                            model: root.aiHost && root.aiHostDown === "" ? (root.aiHost.sessions || []) : []
                             Lnk {
                                 required property var modelData
                                 text: (root.aiPick === modelData.name ? "● " : "○ ") + modelData.name
@@ -6259,8 +6279,8 @@ Item {
                             Lnk { text: "DECLINE"; base: cRust; onClicked: root.aiDecline() }
                             Lnk {
                                 text: "ALLOW"
-                                base: root.aiPick !== "" ? cPhosphor : cLine
-                                onClicked: if (root.aiPick !== "") root.aiAllow()
+                                base: root.aiPick !== "" && root.aiHostDown === "" ? cPhosphor : cLine
+                                onClicked: if (root.aiPick !== "" && root.aiHostDown === "") root.aiAllow()
                             }
                         }
                     }

@@ -424,6 +424,7 @@ expect "CONTEXT=67% of 1M MODEL=opus-5 1m" "context and model are not read from 
 expect "PROMPT open=true id=p1" "the waiting prompt is not offered"
 # Events (the copy kept by the core) before the transcript (agentGet): asked
 # first, the transcript held the pane blank for a round trip over the mesh.
+expect "AIDOWN down=true state=ask answered=0|END" "a machine that cannot be reached is not said so, or Allow still sends the request there"
 expect "CALLS=agentPeers,agentsFindSince,agentWatch,agentOutbox,agentEvents,agentJobs,agentGet,agentPost,agentKeep,agentQueueFiles,agentRecord,agentUnqueue" "the core was not called as expected, or the transcript is asked for before the events are shown"
 # A file and a voice note: the file is named in the next message, once, and
 # the transcript lands in the composer, not sent on its own.
