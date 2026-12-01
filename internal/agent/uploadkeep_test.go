@@ -9,7 +9,8 @@ import (
 )
 
 // Files older than the keeping go, newer ones stay, and the folders they
-// leave empty go too; 0 keeps everything.
+// leave empty go too, but not a session's own folder, which its cage mounts;
+// 0 keeps everything.
 func TestUploadsArePrunedByAge(t *testing.T) {
 	m := &Manager{dir: t.TempDir(), log: slog.New(slog.DiscardHandler)}
 	now := time.Now()
@@ -41,7 +42,12 @@ func TestUploadsArePrunedByAge(t *testing.T) {
 	if _, err := os.Stat(fresh); err != nil {
 		t.Error("a two-day-old file was removed")
 	}
-	if _, err := os.Stat(filepath.Join(m.uploadsRoot(), "reviewer")); err == nil {
+	if _, err := os.Stat(filepath.Join(m.uploadsRoot(), "reviewer", "drop")); err == nil {
 		t.Error("the emptied drop folders were left behind")
+	}
+	// A caged session's cage mounts uploads/<session>: removed, the cage did
+	// not start again (laptop/reviewer, 2026-11-27).
+	if _, err := os.Stat(filepath.Join(m.uploadsRoot(), "reviewer")); err != nil {
+		t.Error("the session's own folder was removed: its cage cannot start without it")
 	}
 }

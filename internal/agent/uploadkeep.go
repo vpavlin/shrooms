@@ -56,9 +56,15 @@ func (m *Manager) pruneUploads(now time.Time) (files int, bytes int64) {
 		}
 		return nil
 	})
-	// Deepest first, so a drop folder emptied empties its parents.
+	// Deepest first, so a drop folder emptied empties its parents. Not a
+	// session's own folder (uploads/<session>): a cage mounts it, and once it
+	// was gone the cage could not start again ("cannot stat
+	// .../uploads/reviewer", laptop/reviewer, 2026-11-27).
 	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
 	for _, d := range dirs {
+		if filepath.Dir(d) == root {
+			continue
+		}
 		os.Remove(d) // only if empty
 	}
 	return files, bytes
