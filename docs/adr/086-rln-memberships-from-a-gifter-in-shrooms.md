@@ -99,3 +99,12 @@ jimmy-crib/vpavlin runs:
 - A Logos Core process beside the daemon (stages 2–4) is a heavier dependency
   than the daemon has had; a native backend behind the plugin can replace it if
   it earns its keep.
+- Until upstream ships a fix, `rln_lez_module` does not load on x86_64 CPUs
+  without ADX (older than Broadwell or Zen): its `libcore_ffi.so` dies with
+  SIGILL as it loads, so such a machine gets no membership. On 2026-12-01 that
+  was scribe (Haswell) and proteus (Sandy Bridge). Two causes: rapidsnark's
+  field assembly needs ADX (fix: logos-blockchain-rapidsnark#19, GNU IFUNC
+  dispatch), and the GMP bundled with logos-blockchain-circuits v0.5.3 was not
+  built fat (clean from v0.8.0-rc.2). Both together were verified on both
+  machines; the bumps downstream are listed on logos-execution-zone#1177. The
+  stage-2 lab runs on jimmy-crib meanwhile.
