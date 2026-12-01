@@ -132,7 +132,10 @@ func cmdDaemon(args []string) error {
 	// with one learned address it dials seven, the learned one and the
 	// preset's six (this laptop's log, 2026-10-19, "Dialing multiple peers
 	// numOfPeers=7"). So a learned address cannot cut a node off the fleet.
-	entry := append([]string(nil), cfg.EntryNodes...)
+	// Configured, then the preset's current fleet as we carry it (ADR-085:
+	// the compiled-in one went stale when the fleet's keys rotated), then
+	// what peers published.
+	entry := state.EntryNodesFor(cfg)
 	if learned := st.BootPeers(time.Now()); len(learned) > 0 {
 		entry = append(entry, learned...)
 		log.Info("bootstrapping from addresses peers published",

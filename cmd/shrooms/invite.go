@@ -715,8 +715,8 @@ func nodeConfig(cfg state.Config) waku.Config {
 	if cfg.Preset != "" {
 		c["preset"] = cfg.Preset
 	}
-	if len(cfg.EntryNodes) > 0 {
-		c["entryNodes"] = cfg.EntryNodes
+	if entry := state.EntryNodesFor(cfg); len(entry) > 0 {
+		c["entryNodes"] = entry
 	}
 	if ns, _ := nameServers(cfg); len(ns) > 0 {
 		c["dnsAddrsNameServers"] = ns

@@ -116,7 +116,9 @@ func nodeConfig(cfg state.Config, learned ...string) waku.Config {
 	// with one learned address logs "Dialing multiple peers numOfPeers=7",
 	// one learned plus the preset's six — so adding ours cannot cut a phone
 	// off from the public fleet; it only gives it somewhere else to start.
-	entry := append(append([]string(nil), cfg.EntryNodes...), learned...)
+	// The preset's current fleet between the two (ADR-085): the phone's
+	// library carries the keys rotated out on 2026-11-27.
+	entry := append(state.EntryNodesFor(cfg), learned...)
 	if len(entry) > 0 {
 		c["entryNodes"] = entry
 	}
