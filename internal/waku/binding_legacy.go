@@ -1,4 +1,4 @@
-//go:build !ld040
+//go:build legacy
 
 package waku
 

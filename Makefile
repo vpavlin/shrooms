@@ -18,7 +18,8 @@ BASECAMP_LIB ?= $(HOME)/.local/share/Logos/LogosBasecamp/modules/delivery_module
 
 # Absolute paths: cgo runs the compiler in each package's directory, so a
 # relative -I or -L resolves relative to internal/waku rather than the repo root.
-export CGO_CFLAGS  += -I$(abspath $(LD_INC))
+# tinycbor: v0.40+'s generated header includes <cbor.h>, staged beside it.
+export CGO_CFLAGS  += -I$(abspath $(LD_INC)) -I$(abspath $(LD_INC))/tinycbor
 export CGO_LDFLAGS += -L$(abspath $(LD_LIB)) -llogosdelivery -Wl,-rpath,$(abspath $(LD_LIB))
 
 GO ?= go
@@ -308,10 +309,10 @@ android-deps:
 ## if the cgo core does not link here, no amount of Kotlin helps.
 android-core: android-deps
 	@test -x "$(ANDROID_CC)" || { echo "no NDK clang at $(ANDROID_CC); set NDK="; exit 1; }
-	GOOS=android GOARCH=arm64 CGO_ENABLED=1 		CC="$(ANDROID_CC)" 		CGO_CFLAGS="-I$(ANDROID_LIB)" 		CGO_LDFLAGS="-L$(ANDROID_LIB)/arm64-v8a -llogosdelivery" 		$(GO) build ./internal/...
+	GOOS=android GOARCH=arm64 CGO_ENABLED=1 		CC="$(ANDROID_CC)" 		CGO_CFLAGS="-I$(ANDROID_LIB)" 		CGO_LDFLAGS="-L$(ANDROID_LIB)/arm64-v8a -llogosdelivery" 		$(GO) build -tags legacy ./internal/...
 	@# The binding is a separate module (see mobile/go.mod), so it is built
 	@# from inside it rather than by a ./... pattern from here.
-	cd mobile && GOOS=android GOARCH=arm64 CGO_ENABLED=1 		CC="$(ANDROID_CC)" 		CGO_CFLAGS="-I$(ANDROID_LIB)" 		CGO_LDFLAGS="-L$(ANDROID_LIB)/arm64-v8a -llogosdelivery" 		$(GO) build ./...
+	cd mobile && GOOS=android GOARCH=arm64 CGO_ENABLED=1 		CC="$(ANDROID_CC)" 		CGO_CFLAGS="-I$(ANDROID_LIB)" 		CGO_LDFLAGS="-L$(ANDROID_LIB)/arm64-v8a -llogosdelivery" 		$(GO) build -tags legacy ./...
 	@echo "core and mobile binding build for android/arm64"
 
 ## Load the Basecamp view offscreen and assert it reads a status snapshot.

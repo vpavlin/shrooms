@@ -1,8 +1,12 @@
 # 071. Delivery moves to v0.40 one node at a time, behind a build tag
 
 **Status:** accepted 2026-10-24 by the owner ("if we can test it without
-breaking anything, I am fine with the work being done"); being built. Ends the
-July pin of ADR-067's patch once every node has moved.
+breaking anything, I am fine with the work being done"); flipped 2026-11-30:
+the v0.40+ binding is the default, built against logos-delivery v0.41.0
+(deps-v4), after the desktops and the vps moved by hand that day and went from
+1 to ~30 delivery peers (the fleet's key rotation had cut the July library off).
+The July binding stays behind `-tags legacy` for the phone, until its library
+moves. Ends the July pin of ADR-067's patch once every node has moved.
 
 ## Context
 

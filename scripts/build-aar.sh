@@ -51,7 +51,7 @@ docker run --rm \
         export PATH=$PATH:/go/bin:/root/go/bin
         export CGO_CFLAGS="-I/src/android/libs"
         export CGO_LDFLAGS="-L/src/android/libs/arm64-v8a -llogosdelivery"
-        gomobile bind -target=android/arm64 -androidapi '"$API"' -o /src/'"$OUT"' .
+        gomobile bind -tags legacy -target=android/arm64 -androidapi '"$API"' -o /src/'"$OUT"' .
         # The container runs as root; hand the artefacts back or the host cannot
         # even append to the file it just asked for.
         chown "$HOST_UID:$HOST_GID" /src/'"$OUT"' 2>/dev/null || true
