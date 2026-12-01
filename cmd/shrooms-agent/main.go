@@ -354,6 +354,7 @@ type status struct {
 		Mesh      string `json:"mesh"`
 		Overlay   string `json:"overlay"`
 		OverlayV4 string `json:"overlay_v4"`
+		Online    bool   `json:"online"`
 	} `json:"peers"`
 }
 
@@ -417,11 +418,16 @@ type peerNames struct {
 	self []peer
 }
 
-// peer is one member as /v1/peers reports it.
+// peer is one member as /v1/peers reports it. Online, as the daemon last said
+// (every 30 to 60 s): Basecamp's Agents view looks for agents only on peers
+// that are, and since ADR-084 has no daemon status of its own to ask. Sent
+// when false too: missing means an agent from before it, whose peers the
+// view looks on all.
 type peer struct {
 	Name    string `json:"name"`
 	Mesh    string `json:"mesh"`
 	Overlay string `json:"overlay"`
+	Online  bool   `json:"online"`
 }
 
 func (p *peerNames) list() (peers, self []peer) {
@@ -435,7 +441,7 @@ func (p *peerNames) update(st status) {
 	var peers []peer
 	for _, pr := range st.Peers {
 		if _, err := netip.ParseAddr(pr.Overlay); err == nil {
-			peers = append(peers, peer{Name: pr.Name, Mesh: pr.Mesh, Overlay: pr.Overlay})
+			peers = append(peers, peer{Name: pr.Name, Mesh: pr.Mesh, Overlay: pr.Overlay, Online: pr.Online})
 		}
 	}
 	for _, peer := range st.Peers {

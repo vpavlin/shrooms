@@ -370,6 +370,53 @@ bool request(const std::string& address, const std::string& method, const std::s
     return true;
 }
 
+bool streamEvents(const std::string& address, const std::string& session, long long after,
+                  const std::function<bool()>& stop,
+                  const std::function<bool(const std::string&)>& onEvent, std::string& err)
+{
+    // 60 s without a byte is a dead connection: the agent comments every 20.
+    int fd = dial(address, 60, err, stop, 10);
+    if (fd < 0) return false;
+    std::string target = "/v1/sessions/" + session + "/events?after=" + std::to_string(after);
+    if (!sendAll(fd, requestText(address, "GET", target, "", true), err)) {
+        ::close(fd);
+        return false;
+    }
+    std::string buf;
+    bool inBody = false;
+    char chunk[8192];
+    for (;;) {
+        if (stop && stop()) break;
+        ssize_t n = ::recv(fd, chunk, sizeof chunk, 0);
+        if (n <= 0) break;
+        buf.append(chunk, static_cast<size_t>(n));
+        if (!inBody) {
+            auto sep = buf.find("\r\n\r\n");
+            if (sep == std::string::npos) continue;
+            if (buf.compare(0, 5, "HTTP/") != 0 || buf.compare(8, 4, " 200") != 0) {
+                err = "the agent refused the stream: " + buf.substr(0, buf.find("\r\n"));
+                ::close(fd);
+                return false;
+            }
+            buf.erase(0, sep + 4);
+            inBody = true;
+        }
+        size_t eol;
+        while ((eol = buf.find('\n')) != std::string::npos) {
+            std::string line = buf.substr(0, eol);
+            buf.erase(0, eol + 1);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.compare(0, 6, "data: ") != 0) continue;
+            if (!onEvent(line.substr(6))) {
+                ::close(fd);
+                return true;
+            }
+        }
+    }
+    ::close(fd);
+    return inBody;
+}
+
 Hub::~Hub()
 {
     stopFollower();

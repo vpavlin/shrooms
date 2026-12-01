@@ -219,6 +219,13 @@ echo "$out" | grep -qF "HOSTS=" || { echo "$out" | head -20; echo "FAIL: the vie
 if echo "$out" | grep -E "Main\.qml:[0-9]+:.*(TypeError|ReferenceError|is not a function|Cannot (read|assign)|Expected token|Unexpected token|SyntaxError|Expected a qualified name)"; then
     echo "FAIL: the view hit a script error"; exit 1
 fi
+# Another app's request for AI (ADR-084): an ai.session is answered with this
+# module's core and the contract the app's core then calls; the sealed agent
+# is the default where the machine has one. An ai.ask is one turn on a chosen
+# session, its content sent as the document, answered with the final text.
+expect "AIPAGE state=ask pick=sealed host=" "an app's request did not open the page, or the sealed agent is not the default"
+expect "AISESSION r1 true shrooms_agents_core ai-session/1 sid-1 standard opened=new|true|fileverse state=|END" "an ai.session is not answered with this module's core and the contract, on a new sealed agent"
+expect "AIASK r2 true Three bullets. standard turn={\"message\":\"Summarise it\",\"document\":\"The doc\"} closed=sid-2 state=|END" "an ai.ask is not one turn with its content as the document, answered with the final text, its session closed"
 expect "HOSTS=1 SESSIONS=2 ENTRIES=2 MESHES=home,office" "the agents were not listed, or a machine on two meshes is not one machine on both (it showed on whichever answered first)"
 # The tasks panel's rows: grouped Needs you / Working / Stalled / Done unacked, with the
 # acked one gone, the ages right, and each row carrying what a person needs to judge it.
@@ -400,7 +407,7 @@ expect 'STREAMONLY rebuilt=0 grew=true' "pieces of a streaming reply rebuild the
 expect 'ALLMESH sessions=SPEL,k11,reviewer k11=fd7b::1@home spel=fdb0::1' "a session on one mesh only is missing under all meshes"
 expect 'MESHPICK meshes=home,office home=k11@home,laptop@home all=2 switch=1' "the agents cannot be shown one mesh at a time"
 expect 'HERE first=k11:true second=laptop:false' "the machine Basecamp runs on is not first in the list, or not marked"
-expect 'COREEVENT read=true interval=3000 subscribed=shrooms_core/agentChanged' "the view does not subscribe to the core's agentChanged, read on it, or fall back to a slow safety-net poll"
+expect 'COREEVENT read=true interval=3000 subscribed=shrooms_agents_core/agentChanged' "the view does not subscribe to the core's agentChanged, read on it, or fall back to a slow safety-net poll"
 expect 'POLL busy=300/true hidden=300/true' "the open session is not polled fast while it works, or stops when the host says the view is hidden (Basecamp 0.3.1 says so while it is on screen: 0.51.1 never listed an agent)"
 expect 'RATE 42.4 tok/s|186 tok/s||' "the model's speed is not shown, or shown when not known"
 expect 'CAGELIMITS /v1/sessions/shrooms/cage/limits {"memory":"16g","cpus":"8"}' "a cage's memory and CPUs cannot be set"
@@ -417,7 +424,8 @@ expect "CONTEXT=67% of 1M MODEL=opus-5 1m" "context and model are not read from 
 expect "PROMPT open=true id=p1" "the waiting prompt is not offered"
 # Events (the copy kept by the core) before the transcript (agentGet): asked
 # first, the transcript held the pane blank for a round trip over the mesh.
-expect "CALLS=agentsFindSince,agentWatch,agentOutbox,agentEvents,agentJobs,agentGet,agentPost,agentKeep,agentQueueFiles,agentRecord,agentUnqueue" "the core was not called as expected, or the transcript is asked for before the events are shown"
+expect "AIDOWN down=true state=ask answered=0|END" "a machine that cannot be reached is not said so, or Allow still sends the request there"
+expect "CALLS=agentPeers,agentsFindSince,agentWatch,agentOutbox,agentEvents,agentJobs,agentGet,agentPost,agentKeep,agentQueueFiles,agentRecord,agentUnqueue" "the core was not called as expected, or the transcript is asked for before the events are shown"
 # A file and a voice note: the file is named in the next message, once, and
 # the transcript lands in the composer, not sent on its own.
 expect "ATTACHED=1 shot.png STICK=true" "a picked file was not attached at once, or under another name"

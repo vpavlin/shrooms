@@ -572,3 +572,11 @@ jobs:
         with:
           name: logos-vpn-basecamp-lgx
           path: '*.lgx'
+
+      # Shrooms Agents' core (ADR-084): built, which also brings the SDK
+      # headers and nlohmann/json into the store, then checked against a
+      # stand-in agent: the ai.session provider has no other test in CI.
+      - name: Build Shrooms Agents' core
+        run: nix build ./basecamp-agents/core#lgx-portable --print-build-logs --out-link result-agents-core
+      - name: Check Shrooms Agents' core
+        run: make basecamp-agents-core-check

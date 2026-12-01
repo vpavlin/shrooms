@@ -33,7 +33,7 @@ comma := ,
 VERSION ?= $(shell git describe --tags --match 'v*' --always --dirty 2>/dev/null || echo dev)
 
 .PHONY: all deps deps-basecamp check-lib shrooms wakuspike s3topics m0demo \
-        s1 s3 probe relay relay-image m0 m1 m2 m2-edm m3 m3-remote dist dist-arm64 image push-image agent-image agent-image-ctx push-agent-image deps-release install uninstall test-uninstall purge build-all vet-cgo vet-pcsc test test-unit e2e e2e-two-nodes e2e-keycard e2e-keycard-mesh android-deps android-core aar apk fdroid basecamp-check basecamp-core-check basecamp-lgx basecamp-agents-lgx site-adrs fmt clean shrooms-attacker
+        s1 s3 probe relay relay-image m0 m1 m2 m2-edm m3 m3-remote dist dist-arm64 image push-image agent-image agent-image-ctx push-agent-image deps-release install uninstall test-uninstall purge build-all vet-cgo vet-pcsc test test-unit e2e e2e-two-nodes e2e-keycard e2e-keycard-mesh android-deps android-core aar apk fdroid basecamp-check basecamp-core-check basecamp-agents-core-check basecamp-lgx basecamp-agents-lgx basecamp-agents-core-lgx site-adrs fmt clean shrooms-attacker
 
 all: shrooms
 
@@ -325,6 +325,12 @@ basecamp-check:
 basecamp-core-check:
 	./basecamp/test/core_check.sh
 
+## Shrooms Agents' core on its own (ADR-084): the document chat's pieces, the
+## ai-session/1 contract against a stand-in agent, preferences, the recorder.
+## Needs the Logos C++ SDK headers and nlohmann/json, found in the nix store.
+basecamp-agents-core-check:
+	./basecamp-agents/test/core_check.sh
+
 ## Build the Basecamp module as a portable LGX, the installable package format.
 ##
 ## `lgx-portable`, not `lgx`: the plain one can reference paths in the nix store
@@ -335,10 +341,17 @@ basecamp-lgx:
 	@find -L result -name '*.lgx' -exec ls -lL {} \;
 
 ## Build Shrooms Agents (docs/agents.md): a view of its own beside the shrooms
-## one, sharing its core, which does the networking the sandbox forbids here.
+## one, with a core of its own (ADR-084), which does the networking the sandbox
+## forbids here.
 basecamp-agents-lgx:
 	nix build ./basecamp-agents#lgx-portable --print-build-logs --out-link result-agents
 	@find -L result-agents -name '*.lgx' -exec ls -lL {} \;
+
+## Shrooms Agents' core: the agents' network side, and the provider of
+## Basecamp's ai.session (ADR-084). Published with the Agents view.
+basecamp-agents-core-lgx:
+	nix build ./basecamp-agents/core#lgx-portable --print-build-logs --out-link result-agents-core
+	@find -L result-agents-core -name '*.lgx' -exec ls -lL {} \;
 
 ## Build the core module — the part that talks to the daemon.
 ##

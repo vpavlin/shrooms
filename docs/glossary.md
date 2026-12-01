@@ -79,7 +79,8 @@ that every path, ADR and package symbol below (such as `agent.LocalAddr`) still 
 ## Around it
 
 - **Basecamp**: Logos's desktop app shell. This repository's modules are
-  `basecamp/` (Shrooms), `basecamp/core` (`shrooms_core`) and
-  `basecamp-agents/` (Shrooms Agents). ADR-025, ADR-050.
+  `basecamp/` (Shrooms), `basecamp/core` (`shrooms_core`),
+  `basecamp-agents/` (Shrooms Agents) and `basecamp-agents/core`
+  (`shrooms_agents_core`). ADR-025, ADR-050, ADR-084.
 - **Logos Delivery**: the messaging network (Waku) the mesh finds peers on,
   through liblogosdelivery. `internal/waku`.
