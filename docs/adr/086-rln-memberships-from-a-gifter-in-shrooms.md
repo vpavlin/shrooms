@@ -52,6 +52,16 @@ jimmy-crib/vpavlin runs:
   with one auth vector: a valid credential for that mesh. Checking one needs
   only the mesh's admin public keys, which every member already holds, so any
   member can host it.
+- **The network's own allocators are the fallback** (owner, 2026-12-01:
+  "delivery should also have its own allocator, so we can fallback to this").
+  `rln_module` already asks them by default: allocators that advertise the
+  registry with the open `peer-any` vector on the DHT of the `logos.test`
+  fleet (its `kadBootstrapNodes`, port 30304, listed in its
+  `allocator-networks.json`). A device asks its mesh's gifter first, and the
+  network's allocators when there is no gifter, it is unfunded, or it does not
+  answer. Ours stays first because the network's are a public service whose
+  limits are not ours to set; the fallback means a device still gets a
+  membership while the gifter is down or the mesh has none.
 - **The admin funds a wallet and nothing else.** `shrooms status` on the gifter's
   host says which wallet, its balance, how many memberships that covers, and
   what is due for renewal.
@@ -65,7 +75,9 @@ jimmy-crib/vpavlin runs:
   2. A two-machine lab mesh: the daemon's plugin backed by Basecamp's RLN modules
      in a Logos Core process beside it; memberships from the Bubble gifter, moved
      to the v0.4 registry, through its built-in `peer-allowlist` vector (the
-     libp2p IDs of the two allocation clients, which get fixed keys).
+     libp2p IDs of the two allocation clients, which get fixed keys), and
+     from the network's allocators until it is (its wallet is funded on
+     2026-12-02).
   3. Proofs on announces, and one validating relay of ours dropping a device
      over its rate.
   4. The gifter in Shrooms with the credential vector, and join and renewal
