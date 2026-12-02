@@ -10,8 +10,11 @@ android {
 
     defaultConfig {
         applicationId = "xyz.vpavlin.shrooms"
-        // The prebuilt liblogosdelivery is compiled against API 24, so nothing
-        // older can load it.
+        // Not what the node library supports. Our v0.41.0 liblogosdelivery
+        // is built for API 30 (ADR-087): it needs aligned_alloc (API 28) to
+        // load at all, and calls memfd_create (API 30). So Android 8 cannot
+        // start the node and 9-10 are untested. Left at 26 until the library
+        // is rebuilt for 26 or the owner raises it; an open item in ADR-087.
         minSdk = 26
         targetSdk = 35
         // F-Droid orders by versionCode, not by name, so a publish with a code
@@ -20,10 +23,10 @@ android {
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (project.findProperty("versionName") as String?) ?: "0.1-prototype"
 
-        // arm64 only. There is no x86_64 liblogosdelivery, so an emulator has
-        // no node — building the other ABIs would produce an APK that installs
-        // and then cannot start.
-        ndk { abiFilters += "arm64-v8a" }
+        // Phones, and the x86_64 emulator: our own library build has both
+        // (ADR-087). Not armeabi-v7a or x86, for which there is no
+        // liblogosdelivery: an APK with them would install and then not start.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     // Shrooms Agents' own key (docs/agents.md). Never in the repository:

@@ -21,18 +21,21 @@
 
 1e93f3cdf05b910f276eb32539f15b206f91f26ea1b8132a9705037383e578ad  deps-v1/liblogosdelivery-linux-amd64.tar.gz
 
-# The Android side, from another project that vendors the same library.
-# Cloned by ref rather than by branch: --depth 1 of a default branch fetches
-# whatever HEAD happens to be that day, which is a moving dependency inside the
-# APK people install. The ref keeps it working; these hashes are what make it
-# safe, because a ref can be moved and a hash cannot.
+# The Android side: our own build of logos-delivery v0.41.0 (ADR-087), from
+# the owner's release directory. The tarball is checked before it is unpacked,
+# then each library after it is laid out under android/libs. The .so files go
+# into the APK; libtinycbor.a is linked into libgojni.
 #
-# Pinned ref: b5f5e33e81a51da713853389602413fc0c42e7f4 (vpavlin/qaku-logos)
+# Release: liblogosdelivery-android/0.41.0-android.1 (v0.41.0, 2a76fd0f, plus
+# 0001-android-online-without-dns-probe.patch)
 
-e69496a4aeb51ebe61d0775ae9fefc76eee640f12317aa5174da67e5d4ec8fd6  android/arm64-v8a/libc++_shared.so
-23bff042dfabf944395fa5e90febb7ff363477ff98c3cc26c6fc8ad53212e34f  android/arm64-v8a/liblogosdelivery.so
-766bd58a36f9233a4647bcba16f9192a6cb691a211950401b8e0d6c826478e45  android/arm64-v8a/librln.so
-3681d42a5ca834a8a0e187139cf282b642122870c14737a65bf5aa297d017cd8  android/liblogosdelivery.h
+1a66690326251ffb93acee1d6194e422e02a63339dc31e38b9a2a9123294b52b  android-0.41.0-android.1/liblogosdelivery-v0.41.0-android.1.tar.gz
+415ac76086588e7302792308f3d05987f108fbc1500569a807d760e167c4a7a8  android/arm64-v8a/liblogosdelivery.so
+b032ab86711e62b3cb496c8d24bcd412efba5f157390ad130f4fe5b9fb7ffbc8  android/arm64-v8a/librln.so
+761f35eec21588e4aaaa106d4e32426762b9ea6b4f2b9c100917e77e8483d646  android/arm64-v8a/libtinycbor.a
+dee6c903b9002cc2cc19083eff19abc4adb67611be3233f6b4aaede741c2b88a  android/x86_64/liblogosdelivery.so
+f2767a9cd1230a443317523330d94b4a6d70113c37cbf839ca605f1bd170df3b  android/x86_64/librln.so
+40eef293d5f56808afa9a3d4236170f3320379ffcf1bee03b345291648717573  android/x86_64/libtinycbor.a
 
 f370aabc9e58c7b597983a95df9106d8c8ce4a98d241a2bf78e380957a5ed84f  deps-v1/liblogosdelivery-linux-arm64.tar.gz
 

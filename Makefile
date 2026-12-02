@@ -297,23 +297,36 @@ test-unit:
 
 NDK      ?= $(HOME)/Android/Sdk/ndk/android-ndk-r27c
 ANDROID_API ?= 24
-ANDROID_CC  = $(NDK)/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android$(ANDROID_API)-clang
+ANDROID_TC  = $(NDK)/toolchains/llvm/prebuilt/linux-x86_64/bin
 ANDROID_LIB = $(abspath android/libs)
+# GOARCH, the NDK's target triple, and the library's ABI directory, per arch.
+# x86_64 is for the emulator (ADR-087).
+ANDROID_ARCHES = arm64:aarch64-linux-android:arm64-v8a amd64:x86_64-linux-android:x86_64
 
-## Fetch the arm64 liblogosdelivery. arm64 only: there is no x86_64 build, so
-## an emulator has no node.
+## Fetch our Android liblogosdelivery (v0.41.0, ADR-087), arm64 and x86_64.
 android-deps:
 	./scripts/fetch-android-lib.sh
 
-## Cross-compile the core for android/arm64. This is the check that matters —
-## if the cgo core does not link here, no amount of Kotlin helps.
+## Cross-compile the core for android/arm64 and android/amd64. This is the
+## check that matters: if the cgo core does not link here, no amount of Kotlin
+## helps. The default (ld040) binding, as on the desktop: no -tags legacy.
+## The library's generated header includes <tinycbor/cbor.h>, so the top of
+## android/libs is on the include path; tinycbor/ itself too, as the desktop has.
+## The binding is a separate module (see mobile/go.mod), so it is built from
+## inside it rather than by a ./... pattern from here.
 android-core: android-deps
-	@test -x "$(ANDROID_CC)" || { echo "no NDK clang at $(ANDROID_CC); set NDK="; exit 1; }
-	GOOS=android GOARCH=arm64 CGO_ENABLED=1 		CC="$(ANDROID_CC)" 		CGO_CFLAGS="-I$(ANDROID_LIB)" 		CGO_LDFLAGS="-L$(ANDROID_LIB)/arm64-v8a -llogosdelivery" 		$(GO) build -tags legacy ./internal/...
-	@# The binding is a separate module (see mobile/go.mod), so it is built
-	@# from inside it rather than by a ./... pattern from here.
-	cd mobile && GOOS=android GOARCH=arm64 CGO_ENABLED=1 		CC="$(ANDROID_CC)" 		CGO_CFLAGS="-I$(ANDROID_LIB)" 		CGO_LDFLAGS="-L$(ANDROID_LIB)/arm64-v8a -llogosdelivery" 		$(GO) build -tags legacy ./...
-	@echo "core and mobile binding build for android/arm64"
+	@set -e; for a in $(ANDROID_ARCHES); do \
+	    goarch=$${a%%:*}; rest=$${a#*:}; triple=$${rest%%:*}; abi=$${rest#*:}; \
+	    cc="$(ANDROID_TC)/$${triple}$(ANDROID_API)-clang"; \
+	    test -x "$$cc" || { echo "no NDK clang at $$cc; set NDK="; exit 1; }; \
+	    echo "==> android/$$goarch"; \
+	    export GOOS=android GOARCH=$$goarch CGO_ENABLED=1 CC="$$cc" \
+	        CGO_CFLAGS="-I$(ANDROID_LIB) -I$(ANDROID_LIB)/tinycbor" \
+	        CGO_LDFLAGS="-L$(ANDROID_LIB)/$$abi -llogosdelivery"; \
+	    $(GO) build ./internal/...; \
+	    ( cd mobile && $(GO) build ./... ); \
+	 done
+	@echo "core and mobile binding build for android/arm64 and android/amd64"
 
 ## Load the Basecamp view offscreen and assert it reads a status snapshot.
 ## There is no display here, but the QML runtime does not need one — and "the

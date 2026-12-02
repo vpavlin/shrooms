@@ -8,12 +8,12 @@ import (
 	"github.com/vpavlin/shrooms/internal/waku"
 )
 
-// The Android library (v0.38.1) binds fixed defaults — TCP 60000, discovery on
-// UDP 9000 — so the phone could not start while another app embedding it held
-// them. On 2026-10-01 that app was Loam, and force-stopping it let shrooms
-// start. The desktop library picks random ports, so this cannot be reproduced
-// with a real node on a laptop; what can be checked is that both of the
-// phone's node builds name ports of their own, and that those ports are free.
+// The Android library (v0.38.1 then, v0.41.0 now: ADR-087) binds fixed
+// defaults — TCP 60000, discovery on UDP 9000 — so the phone could not start
+// while another app embedding it held them. On 2026-10-01 that app was Loam,
+// and force-stopping it let shrooms start. What can be checked without the
+// library is that both of the phone's node builds name ports of their own, and
+// that those ports are free.
 func TestBothNodeBuildsChooseTheirOwnPorts(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := Init("phone", "office", dir); err != nil {

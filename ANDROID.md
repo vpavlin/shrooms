@@ -19,9 +19,9 @@ reused rather than reimplemented.
 │    internal/mesh  control  disco  relay  wg │
 │    internal/waku  ──cgo──┐                  │
 ├──────────────────────────┼──────────────────┤
-│  jniLibs/arm64-v8a       ▼                  │
-│    liblogosdelivery.so (29 MB)              │
-│    librln.so  libc++_shared.so              │
+│  jni/arm64-v8a, x86_64   ▼                  │
+│    liblogosdelivery.so v0.41 (ADR-087)      │
+│    librln.so                                │
 └─────────────────────────────────────────────┘
 ```
 
@@ -221,8 +221,9 @@ kernel delivers locally, which is why the same code works.
 
 ## Known before starting
 
-- **arm64 only.** No public x86_64 `liblogosdelivery.so`, so the emulator has no
-  node. A real phone is required; CI can build but not run.
+- **arm64 only** until 2026-12: there was no x86_64 `liblogosdelivery.so`, so
+  the emulator had no node. Our own v0.41.0 build has one (ADR-087), and the
+  x86_64 emulator now runs the node; a real phone is still the test that counts.
 - **`CreateUnmonitoredTUNFromFD`, never `CreateTUNFromFile`.** The latter also
   opens a netlink socket to watch for route and MTU changes, which an ordinary
   app has no privilege for. It fails with EPERM on a descriptor that is

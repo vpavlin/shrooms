@@ -7,7 +7,8 @@
 //     listeners.
 //   - binding_legacy.go, with -tags legacy: the July 2026 pin (7a3a064b) and
 //     the prebuilt Android library, with one global event callback and a
-//     struct ABI. The phone builds with it until its library moves.
+//     struct ABI. Nothing builds with it since the phone moved to our own
+//     v0.41.0 Android build (ADR-087); it goes in a change of its own.
 //
 // Both take the same flat config, by WakuNodeConf field names. The legacy one
 // goes when every node, phones included, runs v0.40.
