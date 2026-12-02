@@ -148,3 +148,38 @@ jimmy-crib/vpavlin runs:
   every publish. Twenty proofs in the first four minutes of an epoch: scribe
   announces on two meshes, which is more than the 14 per epoch estimated
   above, inside the rate of 100. jimmy-crib's lab client holds leaf 12.
+
+## Stage 4, decided (2026-12-02)
+
+Agreed with the owner ("cool", after "can we run it somewhat automatically
+in the mesh?" and "will I have to also do something for RLN?"):
+
+- **Nothing to do per device or per month.** A device asks for its
+  membership itself, and the gifter renews it before the 30 days run out,
+  as long as the device's mesh credential is valid. The owner already
+  renews credentials; RLN adds no second chore.
+- **The gifter is a role a daemon takes:** `shrooms gifter enable` on an
+  always-on member runs the logosctl session with the allocator beside the
+  daemon, as the stage-2 lab does by hand. Not a phone, and not an x86_64
+  machine without ADX until the upstream fix lands (above).
+- **Found, not configured.** The gifter announces itself in the mesh like a
+  service (its libp2p address and peer id); a device asks whichever gifter
+  it sees. Nothing in a device's config names one, as nothing names the
+  relay.
+- **One gifter for all of an owner's meshes, one wallet.** It accepts a
+  valid credential of any mesh it belongs to. A mesh created from a gifter
+  host is covered at once; a mesh with no gifter among its members says so
+  in `shrooms status`, with the command that fixes it. Without one, devices
+  use the network's allocators when those answer, or publish without
+  proofs.
+- **The wallet belongs to the gifter host.** `shrooms status` there shows
+  its address, balance, the memberships it covers and what is due; moving
+  the gifter is a one-time export of the payer key, or a fresh wallet.
+- **Rate by meshes, set at registration and renewal:**
+  `rate = clamp(100 × meshes, 200, 600)`. Measured on scribe: about 25
+  proofs per mesh per epoch, so 100 per mesh is four times that. A rate
+  cannot change mid-term: rln_module registers once per scope and answers
+  a second request with the live membership and `rate_limit_mismatch`
+  (tried on jimmy-crib, 2026-12-02), and it has no way to drop one. A
+  device that joins a mesh mid-month keeps its rate until renewal; what
+  goes over it is queued by Delivery for the next epoch, not lost.
