@@ -80,12 +80,12 @@ emulator, and the patch's case (a failed DNS probe with no peers).
 
 ## Open items
 
-- **API 30 against minSdk 26.** The library is built for API 30. It needs
-  `aligned_alloc` (a strong reference, API 28), so on Android 8 (API 26-27)
-  it cannot load and the node cannot start; it calls `memfd_create` (weak,
-  API 30) and `getrandom` (weak, API 28), so Android 9-10 may load it and fail
-  later. The app's `minSdk` stays 26 until the owner decides: rebuild the
-  library with API 26, or raise `minSdk` to 30.
+- **minSdk is 30, the library's API** (owner, 2026-12-02: "I'm using the
+  latest version of the Android and nobody else is using it, so if anybody
+  else needs anything else, they can rebuild or ask for it"). The library
+  needs `aligned_alloc` (a strong reference, API 28), so on Android 8 it
+  could not load; it calls `memfd_create` (API 30) and `getrandom` (API 28).
+  A build for older phones is the same script with a lower `API`.
 - **The legacy binding has no users now.** `binding_legacy.go` and
   `-tags legacy` remain until the phone build has run on a real phone; they
   go in a change of their own.
