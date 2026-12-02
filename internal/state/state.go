@@ -186,6 +186,12 @@ type Config struct {
 	// that quietly stops working.
 	DeliveryPort uint16
 
+	// RLNHelper is the host:port of the RLN helper (`shrooms-rln-helper`),
+	// which answers the delivery library's RLN plugin through Basecamp's
+	// rln_module in a logosctl session (ADR-086). Set, the node's messages
+	// carry RLN proofs; unset, RLN stays off, as it was before.
+	RLNHelper string
+
 	// MetricsPort serves Prometheus metrics on this node's mesh addresses
 	// (docs/metrics.md): what each peer's tunnel carried, what the delivery
 	// node exchanged, what the machine's interfaces moved. 0 turns it off.
@@ -1063,6 +1069,8 @@ func parseConfig(text string) (Config, error) {
 				return c, fmt.Errorf("line %d: delivery_port: %w", n+1, err)
 			}
 			c.DeliveryPort = p
+		case "rln_helper":
+			c.RLNHelper = unquote(val)
 		case "entry_nodes":
 			c.EntryNodes = parseArray(val)
 		case "name_servers":
@@ -1285,6 +1293,13 @@ func RenderConfig(c Config) (string, error) {
 		fmt.Fprintf(&b, "delivery_port = %d\n", c.DeliveryPort)
 	} else {
 		b.WriteString("# delivery_port = 30304\n")
+	}
+	b.WriteString("\n# RLN proofs on this node's messages, from the RLN helper at this address\n")
+	b.WriteString("# (`shrooms-rln-helper`, ADR-086). Unset is off.\n")
+	if c.RLNHelper != "" {
+		fmt.Fprintf(&b, "rln_helper = %q\n", c.RLNHelper)
+	} else {
+		b.WriteString("# rln_helper = \"127.0.0.1:7390\"\n")
 	}
 	b.WriteString("\n# Prometheus metrics on this node's mesh addresses (docs/metrics.md); 0 is off.\n")
 	fmt.Fprintf(&b, "metrics_port = %d\n", c.MetricsPort)

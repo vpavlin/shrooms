@@ -107,4 +107,44 @@ jimmy-crib/vpavlin runs:
   dispatch), and the GMP bundled with logos-blockchain-circuits v0.5.3 was not
   built fat (clean from v0.8.0-rc.2). Both together were verified on both
   machines; the bumps downstream are listed on logos-execution-zone#1177. The
-  stage-2 lab runs on jimmy-crib meanwhile.
+  stage-2 lab ran on jimmy-crib until our own build of the module,
+  `rln_lez_module` 6.3.1-shrooms.1 on the LAN repo, carried both fixes.
+- The testnet registry is reported to hold 512 memberships in all, for
+  everybody (jimmy-crib/vpavlin, 2026-12-02): every device having its own is
+  a claim on a shared, small pool, and the fleet should not take more of it
+  than it uses.
+
+## Stage 2, as built (2026-12-02)
+
+- **The gifter** is our own: `membership_allocation_module` (built from
+  logos-membership-allocation-module 677b965) in a logosctl session of its own
+  on scribe (`logosctl-gifter`, a user service), its libp2p node on TCP 9101,
+  serving the logos.test relay registry with the built-in `peer-allowlist`
+  vector over the lab clients' peer IDs, discovery off. Its payer was funded
+  by jimmy-crib/vpavlin with the owner's OK: 1.828B native, about ten
+  registrations at the quoted 182.8M, likely more at the real cost. The
+  network's own allocators were never reached: discovery does not join on
+  logos.test ("discovery not joined (0 peers)"), with the bootstrap ports open
+  and the peer IDs current; not followed further.
+- **The daemon's side** is `rln_helper` in its config: the address of
+  `shrooms-rln-helper`, a pure-Go program on the host, as the user who owns the
+  logosctl session where `rln_module` runs. The daemon installs the library's
+  plugin before the node exists (`waku.InstallRLN`), and each of the four
+  questions becomes `logosctl call rln_module …` behind the helper; replies go
+  back verbatim, in the module's dialect, as logos-delivery-module's bridge
+  sends them. The container cannot reach the session itself, and `/run/shrooms`
+  belongs to root, so the helper listens on loopback TCP, which the daemon
+  shares through host networking. A logosctl call costs about 0.25 s, a proof
+  about 0.45 s; a TCP listener in the session would remove the process start
+  if that ever matters.
+- **Replies to the library come from one OS thread.** Sent from goroutines,
+  the daemon died with SIGSEGV in the library's `rawAlloc` within a second of
+  its first reply, every start; from one locked thread it has not.
+- **logosctl coerces arguments**: a numeric one becomes an integer, which
+  `rln_module` rejects with `success:false` and no error. Every argument goes
+  as `str:…`.
+- **Where it ran:** scribe, an Edge node on logos.test, membership at leaf 4
+  from our gifter, the library verified it Active and attached a proof to
+  every publish. Twenty proofs in the first four minutes of an epoch: scribe
+  announces on two meshes, which is more than the 14 per epoch estimated
+  above, inside the rate of 100. jimmy-crib's lab client holds leaf 12.

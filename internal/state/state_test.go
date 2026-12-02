@@ -52,3 +52,24 @@ func TestDeliveryPortRoundTrips(t *testing.T) {
 		t.Error("an unset delivery_port left no trace in the config")
 	}
 }
+
+// RLN is off unless a helper is named (ADR-086), and a named one survives the
+// daemon rewriting its config.
+func TestRLNHelperRoundTrips(t *testing.T) {
+	in := DefaultConfig()
+	in.NetworkKey = testKey
+	for _, want := range []string{"127.0.0.1:7390", ""} {
+		in.RLNHelper = want
+		path := filepath.Join(t.TempDir(), "config.toml")
+		if err := WriteConfig(path, in); err != nil {
+			t.Fatal(err)
+		}
+		out, err := LoadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.RLNHelper != want {
+			t.Errorf("rln_helper came back as %q, want %q", out.RLNHelper, want)
+		}
+	}
+}
