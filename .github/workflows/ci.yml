@@ -578,5 +578,14 @@ jobs:
       # stand-in agent: the ai.session provider has no other test in CI.
       - name: Build Shrooms Agents' core
         run: nix build ./basecamp-agents/core#lgx-portable --print-build-logs --out-link result-agents-core
+      # The check compiles against the SDK headers and nlohmann/json, and
+      # finds them in the store. A build that ran put them there; one served
+      # from the binary cache brings only its output, and every PR failed
+      # "no Logos SDK headers" from 2026-12-02. So realise them from the
+      # build's own derivation, whichever way it arrived.
+      - name: Fetch what the core check compiles against
+        run: |
+          drv=$(nix path-info --derivation ./basecamp-agents/core#lgx-portable)
+          nix-store --realise $(nix-store -q --requisites "$drv" | grep -E 'sdk-headers.*\.drv$|nlohmann_json-[0-9.]+\.drv$') >/dev/null
       - name: Check Shrooms Agents' core
         run: make basecamp-agents-core-check
