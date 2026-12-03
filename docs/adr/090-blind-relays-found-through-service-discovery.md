@@ -105,8 +105,7 @@ reported:
 - **The record carries the advertiser's libp2p addresses (TCP), not the
   relay's UDP endpoint**, unless we publish a signed record of our own:
   `createXpr` with the relay's `/udp/` address, passed as the `advertisement`.
-  Registrars don't check addresses, so that is the way. The service data stays
-  the relay's 32-byte key.
+  Registrars don't check addresses, so that is the way.
 
 ## Decision
 
@@ -119,8 +118,11 @@ reported:
   Delivery.** Nothing about relays is published on a Delivery topic. A relay
   registers itself with the discovery DHT under the service id
   `/shrooms/blind-relay/1`, and devices look that service up there:
-  the relay's public key as the service data (32 bytes, within the 33), its UDP
-  endpoint in the record's addresses. `shrooms-relay` has no libp2p, so a small
+  its UDP endpoint in the record's addresses, and as the service data a
+  version byte and flags (well within the 33 bytes). A relay has no key to
+  put there: it is open or asks for a token, and holds no identity
+  ([docs/blind-relays.md](../blind-relays.md)). Only an open relay
+  advertises, since a device that found a token relay would have no token. `shrooms-relay` has no libp2p, so a small
   libp2p presence beside it advertises for it, which the API allows ("a
   non-empty advertisement is published verbatim"). Only a publicly reachable
   relay advertises: being dialable when the devices aren't is its whole job.
@@ -170,9 +172,12 @@ reported:
   timer while a device needs a relay, results cached for 15 minutes (an
   advert's own lifetime), a known relay kept while it works.
 - **Built to be run by others, and measured.** Relays are run by people
-  other than us, so the relay ships as one container image: `shrooms-relay`
-  and its advertiser beside it (a Logos Core session with `libp2p_module`),
-  which re-advertises on a timer and looks itself up as its health check,
+  other than us. The relay image stays as it is (static, on scratch, any
+  architecture, no state); advertising is a second, optional image run beside
+  it (a Logos Core session with `libp2p_module`), so an operator who doesn't
+  want to be found, or runs on an architecture Logos Core doesn't ship for,
+  runs the relay alone. The advertiser re-advertises on a timer and looks
+  itself up as its health check,
   because the module's `status` cannot be trusted for that yet
   (logos-libp2p-module#134). Until a `libp2p_module` with the November
   fixes is in the catalog, the image carries our build of 2.0.0 on
