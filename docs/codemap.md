@@ -25,8 +25,10 @@ not described. That they are all here is checked; what they say is not.
 | `deploy/akash/` | A blind relay on Akash. |
 | `deploy/home/` | A blind relay on your own connection. |
 | `deploy/metrics/` | Prometheus and Grafana for the fleet (docs/metrics.md). |
-| `deps/` | Native dependencies pinned by content (liblogosdelivery). |
-| `docker/` | Container images: the daemon, the agent, and building liblogosdelivery. |
+| `deploy/relay-advertise/` | A public blind relay with its advertiser, findable through service discovery (ADR-090). |
+| `deps/` | Native dependencies pinned by content (liblogosdelivery, libp2p_module). |
+| `deps/libp2p-module/` | The libp2p_module build the relay advertiser carries (ADR-090). |
+| `docker/` | Container images: the daemon, the agent, the relay and its advertiser, and building liblogosdelivery. |
 | `docker/patches/` | Patches applied to liblogosdelivery when it is built: a Core node relays only its configured shards (ADR-067). |
 | `docs/` | Design notes, analyses and guides. |
 | `docs/adr/` | Architecture decision records, indexed in its README. |
@@ -62,6 +64,7 @@ not described. That they are all here is checked; what they say is not.
 | `cmd/shrooms` | Command shrooms is the mesh daemon and CLI. |
 | `cmd/shrooms-agent` | Command shrooms-agent runs this machine's coding-agent sessions (Claude Code, pi) and serves them to its user here and to the owner's other devices over the mesh (docs/agents.md). |
 | `cmd/shrooms-relay` | Command shrooms-relay forwards packets for meshes it is not a member of. |
+| `cmd/shrooms-relay-advertise` | shrooms-relay-advertise makes a public blind relay findable through Logos Messaging's service discovery (ADR-090). |
 | `cmd/shrooms-rln-helper` | Command shrooms-rln-helper answers the daemon's RLN proofs (rln_helper in its config) from rln_module in a logosctl session on the host (ADR-086). |
 | `cmd/wakuspike` | Command wakuspike is spike S1: prove that a Go process can drive liblogosdelivery via cgo, join a Waku network, and complete a publish -> receive round trip through the event callback. |
 | `internal/agent` | Package agent runs coding-agent sessions — Claude Code, pi, and other harnesses (harness.go) — and serves them to the owner's other devices over the mesh (docs/agents.md). |
@@ -83,6 +86,7 @@ not described. That they are all here is checked; what they say is not.
 | `internal/mesh` | Package mesh wires Waku discovery to the WireGuard data plane. |
 | `internal/portmap` | Package portmap asks the local router to open an inbound UDP port, so that a node behind a home NAT can be dialled directly instead of paying for a relay. |
 | `internal/relay` | Package relay carries WireGuard traffic between peers that cannot reach each other directly. |
+| `internal/relaydisco` | Package relaydisco is how public blind relays are found through Logos Messaging's service discovery (ADR-090): what a relay advertises, and the calls into a Logos Core session's libp2p_module that advertise and look up. |
 | `internal/rendezvous` | Package rendezvous adapts a Logos Delivery node to the interfaces the protocol packages define. |
 | `internal/resolvconf` | Package resolvconf reads the name servers the machine itself resolves with. |
 | `internal/rln` | Package rln answers the RLN questions of the delivery library's plugin (liblogosdelivery_rln.h) for the daemon, through a helper on the host (ADR-086, stage 2). |
