@@ -9,7 +9,10 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "xyz.vpavlin.shrooms"
+        // -PapplicationId: a fork published under its own id installs beside
+        // the upstream app. Android ties an app's updates to its signing key,
+        // so a build signed with another key cannot share the id.
+        applicationId = (project.findProperty("applicationId") as String?) ?: "xyz.vpavlin.shrooms"
         // What the node library is built for (ADR-088): our v0.41.0
         // liblogosdelivery needs aligned_alloc (API 28) to load at all and
         // calls memfd_create (API 30). The owner runs a current Android and
