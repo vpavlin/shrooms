@@ -461,6 +461,8 @@ func cmdDaemon(args []string) error {
 	// from connection state and traffic, and once hung inside a library call
 	// for hours on a node whose library had died. See libwatch.go.
 	go watchLibrary(ctx, log, *stateDir, errs)
+	// Public blind relays, for the meshes that want one (ADR-090).
+	go runRelayDiscovery(ctx, log, cfg, *stateDir, instances)
 
 	// Ask the router for a way in, per mesh, unless told not to. Best effort
 	// by construction: a router that refuses leaves the node exactly where it
@@ -601,6 +603,16 @@ type meshStatus struct {
 	BlindRelaysConfigured int  `json:"blind_relays_configured,omitempty"`
 	BlindRelaysRefused    bool `json:"blind_relays_refused,omitempty"`
 
+	// Relays found through service discovery (ADR-090): RelayDiscover is the
+	// mode ("only", "off", or empty for when nothing else gives one),
+	// RelaysFound what this device's own lookups returned, RelayNamed the one
+	// it tells its peers to reach it through, and whether that one answers.
+	RelayDiscover     string   `json:"relay_discover,omitempty"`
+	RelaysFound       []string `json:"relays_found,omitempty"`
+	RelayNamed        string   `json:"relay_named,omitempty"`
+	RelayNamedAnswers bool     `json:"relay_named_answers,omitempty"`
+	RelayNamedByPeers []string `json:"relay_named_by_peers,omitempty"`
+
 	// BoundHere is what is listening on *this* device's address on this mesh,
 	// whether or not it is announced — the same list `shrooms bound` prints.
 	//
@@ -677,6 +689,10 @@ type statusPayload struct {
 	// Meshes is one entry per mesh this node has joined (ADR-015). A
 	// single-mesh node reports one, and everything above still describes it.
 	Meshes []meshStatus `json:"meshes,omitempty"`
+
+	// RelayLookups is this device's search for public blind relays (ADR-090),
+	// when it has a session to search with.
+	RelayLookups *relayLookups `json:"relay_lookups,omitempty"`
 
 	Name    string       `json:"name"`
 	Overlay string       `json:"overlay"`
@@ -1600,12 +1616,13 @@ func serveControl(ctx context.Context, log *slog.Logger, path string, instances 
 	snapshot := func() statusPayload {
 		now := time.Now()
 		out := statusPayload{
-			Name:    cfg.Name,
-			Overlay: self.String(),
-			Prefix:  nk.Prefix().String(),
-			Version: version,
-			Config:  absPath(rt.cfgPath),
-			Memory:  memPtr(memstat.Read()),
+			RelayLookups: lookups.snapshot(),
+			Name:         cfg.Name,
+			Overlay:      self.String(),
+			Prefix:       nk.Prefix().String(),
+			Version:      version,
+			Config:       absPath(rt.cfgPath),
+			Memory:       memPtr(memstat.Read()),
 		}
 		if rt.cfgRefused != "" {
 			out.ConfigRefused = rt.cfgRefused
@@ -1663,6 +1680,14 @@ func serveControl(ctx context.Context, log *slog.Logger, path string, instances 
 				ms.RelayAdvised = append(ms.RelayAdvised, a.String())
 			}
 			ms.RelayAdviceSerial = in.mesh.RelayAdviceSerial()
+			ms.RelayDiscover = in.mesh.DiscoverMode()
+			for _, a := range in.mesh.FoundRelays() {
+				ms.RelaysFound = append(ms.RelaysFound, a.String())
+			}
+			if named, answers := in.mesh.NamedRelay(time.Now()); named.IsValid() {
+				ms.RelayNamed, ms.RelayNamedAnswers = named.String(), answers
+			}
+			ms.RelayNamedByPeers = in.mesh.RelaysNamedByPeers(time.Now())
 			if at, blind, ok := in.mesh.RelayInUse(); ok {
 				ms.RelayUsing, ms.RelayUsingBlind = at.String(), blind
 				for _, a := range ms.RelayAdvised {

@@ -73,3 +73,36 @@ func TestRLNHelperRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+// Relay discovery is off until a device is given a session to look up with
+// (ADR-090), and its settings survive the daemon rewriting the config.
+func TestRelayDiscoveryRoundTrips(t *testing.T) {
+	in := DefaultConfig()
+	in.NetworkKey = testKey
+	in.RelayDiscoveryLogosctl = "/opt/logosctl/AppRun"
+	in.RelayDiscoveryModule = "/var/lib/shrooms/libp2p_module.lgx"
+	in.RelayDiscover = "only"
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := WriteConfig(path, in); err != nil {
+		t.Fatal(err)
+	}
+	out, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.RelayDiscoveryLogosctl != in.RelayDiscoveryLogosctl || out.RelayDiscoveryModule != in.RelayDiscoveryModule || out.RelayDiscover != "only" {
+		t.Errorf("came back as %q %q %q", out.RelayDiscoveryLogosctl, out.RelayDiscoveryModule, out.RelayDiscover)
+	}
+}
+
+// A mesh's relay_discover overrides the device's, and empty inherits it.
+func TestRelayDiscoverPerMesh(t *testing.T) {
+	c := DefaultConfig()
+	c.RelayDiscover = "off"
+	if got := c.ForMesh(Mesh{}, 51820).RelayDiscover; got != "off" {
+		t.Errorf("inherited %q, want off", got)
+	}
+	if got := c.ForMesh(Mesh{RelayDiscover: "only"}, 51820).RelayDiscover; got != "only" {
+		t.Errorf("override gave %q, want only", got)
+	}
+}
