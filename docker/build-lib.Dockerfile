@@ -97,6 +97,20 @@ RUN set -eux; \
     fi; \
     ! grep -rq 'subscribeAllAutoshards()' logos_delivery/waku/
 
+# The RLN plugin's reply, logosdelivery_rln_response, copied the host's JSON
+# with allocShared0. Under --mm:orc that is the calling thread's allocator, and
+# a host replying from a thread Nim did not create (a plain pthread, a Go
+# goroutine's thread) died in rawAlloc: the daemon crashed on its first RLN
+# reply (scribe, 2026-12-02), and a plain C reproducer replying from a new
+# pthread crashed 10 times in 10. malloc/free for that buffer instead. Sent
+# upstream; delete this when the pin carries it. Applied only where the
+# allocShared0 copy is still there, and verified by outcome.
+RUN set -eux; \
+    if grep -q 'allocShared0(n + 1)' logos_delivery/waku/rln/rln_lez/transport.nim; then \
+        git apply /patches/0002-rln-response-from-a-foreign-thread.patch; \
+    fi; \
+    ! grep -q 'allocShared0(n + 1)' logos_delivery/waku/rln/rln_lez/transport.nim
+
 # Logs at INFO, fixed at compile time: upstream builds the library with
 # -d:chronicles_log_level=TRACE written into its build task, after anything
 # NIMFLAGS adds, and a node's logLevel cannot lower it. deps-v2 logged ~650
