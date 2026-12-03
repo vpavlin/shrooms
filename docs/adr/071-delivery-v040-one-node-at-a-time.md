@@ -7,7 +7,7 @@ the v0.40+ binding is the default, built against logos-delivery v0.41.0
 1 to ~30 delivery peers (the fleet's key rotation had cut the July library off).
 The July binding stays behind `-tags legacy` for the phone, until its library
 moves. Ends the July pin of ADR-067's patch once every node has moved.
-Amended 2026-12-02 by ADR-087: the phone moved to our own Android build of
+Amended 2026-12-02 by ADR-088: the phone moved to our own Android build of
 v0.41.0 and builds the default binding, so `-tags legacy` has no users; it is
 removed in a change of its own once the phone build has run on a real phone.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch the Android build of liblogosdelivery: v0.41.0, built by us (ADR-087).
+# Fetch the Android build of liblogosdelivery: v0.41.0, built by us (ADR-088).
 #
 # Upstream publishes no Android library, and its x86_64 Android target does not
 # compile at v0.41.0. Ours is upstream's tag plus one Android-only patch, built

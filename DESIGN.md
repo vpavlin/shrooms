@@ -738,7 +738,7 @@ to the `.so`. Re-check on any upgrade. See PROTOTYPE §4 S1a/S1b.
 Since 2026-10-24 (ADR-071) there are two bindings behind one API: v0.40's,
 the default since 2026-11-30 and built against v0.41.0 (nim-ffi 0.3 typed
 calls, per-event listeners), and the July pin's (`-tags legacy`), which the
-phone kept until it moved to our own v0.41.0 Android build (ADR-087). Both take the flat config, and received payloads are read in either
+phone kept until it moved to our own v0.41.0 Android build (ADR-088). Both take the flat config, and received payloads are read in either
 encoding, so a fleet can move one node at a time; the July and v0.40 libraries
 were tested against each other both ways.
 

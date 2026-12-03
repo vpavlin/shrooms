@@ -1,4 +1,6 @@
-# 087. Phones run Delivery v0.41 from our own Android build
+# 088. Phones run Delivery v0.41 from our own Android build
+
+_Numbered 088: 087 is macOS support (#75), opened first._
 
 **Status:** accepted 2026-12-02 for the emulator; built. The phone build
 (arm64) waits on one run on a real phone before it is published. Amends

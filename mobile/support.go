@@ -133,7 +133,7 @@ func nodeConfig(cfg state.Config, learned ...string) waku.Config {
 
 // withFreePorts gives a phone's delivery node ports nobody else is holding.
 //
-// The Android library was v0.38.1 until 2026-12 (ADR-087), and it binds FIXED
+// The Android library was v0.38.1 until 2026-12 (ADR-088), and it binds FIXED
 // defaults: TCP 60000 and discovery on UDP 9000 (tools/confutils/cli_args.nim
 // at that tag). Every app embedding it does the same, so whichever starts
 // second fails — "failed to start waku discovery: Address already in use". On

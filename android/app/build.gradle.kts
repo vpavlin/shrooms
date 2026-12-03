@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "xyz.vpavlin.shrooms"
-        // What the node library is built for (ADR-087): our v0.41.0
+        // What the node library is built for (ADR-088): our v0.41.0
         // liblogosdelivery needs aligned_alloc (API 28) to load at all and
         // calls memfd_create (API 30). The owner runs a current Android and
         // nobody else uses the app; anyone who needs older rebuilds the
@@ -24,7 +24,7 @@ android {
         versionName = (project.findProperty("versionName") as String?) ?: "0.1-prototype"
 
         // Phones, and the x86_64 emulator: our own library build has both
-        // (ADR-087). Not armeabi-v7a or x86, for which there is no
+        // (ADR-088). Not armeabi-v7a or x86, for which there is no
         // liblogosdelivery: an APK with them would install and then not start.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

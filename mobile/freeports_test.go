@@ -8,7 +8,7 @@ import (
 	"github.com/vpavlin/shrooms/internal/waku"
 )
 
-// The Android library (v0.38.1 then, v0.41.0 now: ADR-087) binds fixed
+// The Android library (v0.38.1 then, v0.41.0 now: ADR-088) binds fixed
 // defaults — TCP 60000, discovery on UDP 9000 — so the phone could not start
 // while another app embedding it held them. On 2026-10-01 that app was Loam,
 // and force-stopping it let shrooms start. What can be checked without the

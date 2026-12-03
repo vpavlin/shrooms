@@ -300,10 +300,10 @@ ANDROID_API ?= 24
 ANDROID_TC  = $(NDK)/toolchains/llvm/prebuilt/linux-x86_64/bin
 ANDROID_LIB = $(abspath android/libs)
 # GOARCH, the NDK's target triple, and the library's ABI directory, per arch.
-# x86_64 is for the emulator (ADR-087).
+# x86_64 is for the emulator (ADR-088).
 ANDROID_ARCHES = arm64:aarch64-linux-android:arm64-v8a amd64:x86_64-linux-android:x86_64
 
-## Fetch our Android liblogosdelivery (v0.41.0, ADR-087), arm64 and x86_64.
+## Fetch our Android liblogosdelivery (v0.41.0, ADR-088), arm64 and x86_64.
 android-deps:
 	./scripts/fetch-android-lib.sh
 

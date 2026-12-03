@@ -51,7 +51,7 @@ docker run --rm \
         go install golang.org/x/mobile/cmd/gomobile@'"$MOBILE_VER"' golang.org/x/mobile/cmd/gobind@'"$MOBILE_VER"'
 
         export PATH=$PATH:/go/bin:/root/go/bin
-        # The default (ld040) binding, as on the desktop (ADR-071, ADR-087).
+        # The default (ld040) binding, as on the desktop (ADR-071, ADR-088).
         # The generated header includes <tinycbor/cbor.h>, hence the top of
         # android/libs; tinycbor/ itself too, as the desktop build has.
         export CGO_CFLAGS="-I/src/android/libs -I/src/android/libs/tinycbor"
@@ -62,7 +62,7 @@ docker run --rm \
         # skipping it, as GNU ld would. Checked with the NDK r27c clang.
         for pair in arm64:arm64-v8a amd64:x86_64; do
             arch=${pair%%:*}; abi=${pair#*:}
-            # 16 KB pages: the library is linked that way (ADR-087), and
+            # 16 KB pages: the library is linked that way (ADR-088), and
             # libgojni came out 4 KB aligned without this, which Android 15+
             # devices with 16 KB pages refuse to load.
             export CGO_LDFLAGS="-L/src/android/libs/$abi -llogosdelivery -Wl,-z,max-page-size=16384"
