@@ -51,7 +51,10 @@ reported:
   discovered relays. Discovery is used only when the first two give nothing.
   `relay_blind = "none"` still turns blind relays off, and the admin's advice
   gains a switch to forbid discovered relays in a mesh.
-- **Relays advertise themselves** under the service `/shrooms/blind-relay/1`:
+- **Relays are found through Logos Messaging's service discovery, not over
+  Delivery.** Nothing about relays is published on a Delivery topic. A relay
+  registers itself with the discovery DHT under the service id
+  `/shrooms/blind-relay/1`, and devices look that service up there:
   the relay's public key as the service data (32 bytes, within the 33), its UDP
   endpoint in the record's addresses. `shrooms-relay` has no libp2p, so a small
   libp2p presence beside it advertises for it, which the API allows ("a
@@ -62,8 +65,11 @@ reported:
   probe, and keeps the next two as fallbacks. It keeps its relay until that
   relay fails, not merely when a lookup ranks another first (hysteresis), so a
   different view of the DHT doesn't move a whole mesh back and forth.
-- **Agreement doesn't depend on that, though.** A device announces the relay it
-  uses in its mesh announcements, as it announces its other endpoints today.
+- **Agreement doesn't depend on that, though.** A device names the relay it
+  uses in its mesh's own encrypted announcements, beside the endpoints it
+  announces today (the owner: "they could even announce which one they would
+  use"). This is the only part that travels over Delivery, and it's mesh
+  traffic, not discovery.
   Peers reach it through the relay it named, whatever their own lookup found. A
   pair whose views differ still connects, through the relay the receiver
   announced.
