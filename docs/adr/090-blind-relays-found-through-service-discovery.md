@@ -84,6 +84,22 @@ reported:
   only in Kad server mode); the advertiser's own self-lookup as a check; and a
   watchdog that rebuilds a stalled advertiser and advertises again. This is the
   first thing to settle before building on it.
+- **Retested on a current build, still unreliable** (2026-12-03, 12:12–13:13
+  UTC): `libp2p_module` 2.0.0 (master 489044b) on nim-libp2p 03f3908, which has
+  the fixes above (module master does not build on nim-libp2p master since
+  #3561), the vps advertising with `autonat` on, the laptop registering
+  interest first, both looking up once a minute. The client found the relay 3
+  times in 45, the first 15.5 minutes after advertising started; the
+  advertiser found itself 13 times in 45, all between 12:32 and 12:52; neither
+  after 12:57. Every hit came back at 9–10 s, the end of the module's lookup
+  budget, which `logosctl --timeout` does not extend. What did change: no
+  stream resets in the advertiser's log, and the UDP-only signed record was
+  found (once), so registrars accept it. `status` said "libp2p not
+  responding; call rebuild" on both nodes within two minutes while both
+  worked (logos-libp2p-module#134), so a watchdog cannot go by it yet. So a
+  device must treat discovery as a background search that mostly fails: keep
+  looking, cache what it finds, and never wait on one lookup. Write-up:
+  https://data.vpavlin.xyz/u/H39mq3AQKM/shrooms-service-discovery-field-notes-2026-12-03.md
 - **The record carries the advertiser's libp2p addresses (TCP), not the
   relay's UDP endpoint**, unless we publish a signed record of our own:
   `createXpr` with the relay's `/udp/` address, passed as the `advertisement`.
