@@ -39,10 +39,16 @@ reported:
   down by IP similarity, but anyone with varied addresses can advertise relays,
   and an advertisement can name any UDP address, a victim's included. There's no
   RLN or other cost on advertising.
-- **On logos.test, discovery isn't usable yet:** its bootstrap nodes date from
-  2026-11-27, the discovery plugin becomes the preset default in
-  logos-delivery#4890, still open, and the RLN allocation client has never
-  joined there ("0 peers").
+- **On logos.test, lookups work** (checked 2026-12-03 from the laptop): a
+  `libp2p_module` node with `mountKad` and `mountServiceDiscovery`, bootstrapped
+  from the six logos.test Kademlia nodes on :30304, got 30 distinct signed
+  records back from `discoLookup("/logos/delivery")`, the lookup's maximum, a
+  fleet node among them. It first failed only on its own outgoing-connection
+  limit ("Total outgoing connections limit reached"); with `maxOutConnections`
+  at 150 it worked, though `kadWaitBootstrap` still timed out. The RLN
+  allocation client's "discovery not joined (0 peers)" may be the same limit.
+  Making the plugin the preset default (logos-delivery#4890) is still open.
+  Advertising from a NAT'd node, a relay's side, is not yet tried.
 
 ## Decision
 
@@ -90,8 +96,8 @@ reported:
   ADR-089 that is `libp2p_module` in the daemon's own Logos Core session. Before
   that, it means linking the Nim libp2p library's `libp2p_ctx_service_disco_*`
   functions, or running a sidecar.
-- Nothing can be relied on until logos.test's discovery works for an outside
-  client. The prototype runs against a local DHT or logos.dev.
+- Discovery itself answers on logos.test today. What is untried: advertising
+  our own service there, and how stable lookups are across devices.
 
 ## What would change our mind
 
