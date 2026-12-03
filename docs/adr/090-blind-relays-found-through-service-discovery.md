@@ -64,21 +64,30 @@ reported:
   the relay's public key as the service data (32 bytes, within the 33), its UDP
   endpoint in the record's addresses. `shrooms-relay` has no libp2p, so a small
   libp2p presence beside it advertises for it, which the API allows ("a
-  non-empty advertisement is published verbatim").
-- **Every member picks the same relay without talking to the others.** A device
-  ranks the relays it found by `H(mesh id ‖ relay peer id)` and tries them in
-  that order. It uses the first that passes the routability check and the MTU
-  probe, and keeps the next two as fallbacks. It keeps its relay until that
-  relay fails, not merely when a lookup ranks another first (hysteresis), so a
-  different view of the DHT doesn't move a whole mesh back and forth.
-- **Agreement doesn't depend on that, though.** A device names the relay it
-  uses in its mesh's own encrypted announcements, beside the endpoints it
-  announces today (the owner: "they could even announce which one they would
-  use"). This is the only part that travels over Delivery, and it's mesh
-  traffic, not discovery.
-  Peers reach it through the relay it named, whatever their own lookup found. A
-  pair whose views differ still connects, through the relay the receiver
-  announced.
+  non-empty advertisement is published verbatim"). Only a publicly reachable
+  relay advertises: being dialable when the devices aren't is its whole job.
+  The first one is ours, on the vps.
+- **Automatic, by default: each device names its own relay.** A device that
+  can't be dialled (its peers fail to reach it directly) looks up the relays,
+  ranks them by `H(device id ‖ relay peer id)`, and uses the first that passes
+  the routability check and the MTU probe, keeping the next two as fallbacks.
+  It keeps its relay until that relay fails (hysteresis), not merely when a
+  later lookup ranks another first. The ranking includes the device, not the
+  mesh, on purpose: tunnels spread across the relays there are, because a relay
+  limits what it carries for each mesh, and five pairs through five relays get
+  more than five through one (the owner, 2026-12-03).
+- **Its peers reach it through the relay it named.** A device announces its
+  relay in the mesh's own encrypted announcements, beside the endpoints it
+  announces today. A peer tunnelling to it goes through that relay, whatever
+  its own lookup found. No mesh-wide agreement is needed, and differing DHT
+  views can't strand a pair: the receiver's choice decides. This is the only
+  part that travels over Delivery, and it's mesh traffic, not discovery.
+- **The admin may choose one relay, or a few, for the whole mesh instead.**
+  That is ADR-034's signed advice, unchanged, and it takes precedence over
+  discovery. What's new is tooling to find candidates: `shrooms admin relay
+  discover` looks up `/shrooms/blind-relay/1`, probes what it finds, and lists
+  the relays with their address and response time, for `shrooms admin relay
+  set` to pick from.
 - **A discovered relay is untrusted until it proves itself:** the existing
   routability challenge before any traffic, probes rate-limited and capped per
   lookup, and `shrooms status` naming the relay as discovered, so a user can
