@@ -145,6 +145,10 @@ type Mesh struct {
 	// inherit.
 	RelayNone bool
 
+	// RelayDiscover overrides the device's relay_discover for this mesh
+	// (ADR-090). Empty means inherit.
+	RelayDiscover string
+
 	// InheritsIdentity marks the mesh that carries the device keys this node
 	// had before it was on more than one mesh.
 	//
@@ -582,6 +586,8 @@ func (c *Config) setMeshField(label, field, val string, line int) error {
 		m.RelayAddr = unquote(val)
 	case "relay_token":
 		m.RelayToken = unquote(val)
+	case "relay_discover":
+		m.RelayDiscover = unquote(val)
 	case "relay_blind":
 		// "none" rather than an empty list: [] parses to nil, which is what an
 		// absent line gives, so there would be no way to say "not this mesh".
@@ -667,6 +673,9 @@ func (c Config) ForMesh(m Mesh, port uint16) Config {
 	// thing to every mesh. An override replaces the lot rather than merging:
 	// half this device's relays and half the mesh's is not a thing anybody
 	// asked for, and would be hard to read back out of the config.
+	if m.RelayDiscover != "" {
+		out.RelayDiscover = m.RelayDiscover
+	}
 	switch {
 	case m.RelayNone:
 		out.RelayAddr, out.RelayToken, out.RelayBlind = "", "", nil

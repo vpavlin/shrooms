@@ -218,6 +218,12 @@ type relayChoice struct {
 // device ID wins — deliberately not lowest RTT, which each side measures
 // differently and would therefore disagree on.
 func (m *Mesh) selectRelay(now time.Time) relayChoice {
+	// relay_discover = "only": none of the shared-list relays, so that what
+	// carries traffic is what discovery found (discovered.go). For testing
+	// discovery on a mesh that has other paths.
+	if m.discoverMode() == discoverOnly {
+		return relayChoice{}
+	}
 	// Configured relays override discovery.
 	//
 	// The first that has answered a routability challenge recently, falling
@@ -494,27 +500,44 @@ func registrationDue(relayChanged, moved bool, since time.Duration) bool {
 func (m *Mesh) registerWithRelay() {
 	now := time.Now()
 	rl := m.selectRelay(now)
+	// Discovered relays are registered with apart from the shared list: our
+	// named relay and those of peers reachable only through theirs (ADR-090).
+	disc := m.discoveryTargets(now)
+	m.refreshDiscKnown(now, disc)
+	discChanged := targetsKey(disc) != m.discKey
+	if discChanged {
+		m.discKey = targetsKey(disc)
+		if len(disc) > 0 {
+			m.log.Info("registering with discovered relays", "relays", addrsOf(disc))
+		}
+		m.requestResync()
+	}
 	if !rl.ok {
 		if m.relayNow.IsValid() {
 			m.log.Info("no relay available", "was", m.relayNow)
 			m.relayNow = netip.AddrPort{}
 		}
-		return
+		if len(disc) == 0 {
+			return
+		}
 	}
-	changed := rl.addr != m.relayNow
+	changed := rl.ok && rl.addr != m.relayNow
 	if changed {
 		m.log.Info("using relay", "addr", rl.addr, "discovered", rl.id != "")
 		m.relayNow = rl.addr
 		// The set of usable endpoints just changed, so the data plane is stale.
 		m.requestResync()
 	}
-	if !registrationDue(changed, m.reRegister.Load(), now.Sub(m.relayRegistered)) {
+	if !registrationDue(changed || discChanged, m.reRegister.Load(), now.Sub(m.relayRegistered)) {
 		return
 	}
 	m.reRegister.Store(false)
 	m.relayRegistered = now
 
-	targets := m.registerWith(now)
+	var targets []relayTarget
+	if rl.ok {
+		targets = m.registerWith(now)
+	}
 
 	// The relay actually being used must be among them, however it was found.
 	//
@@ -531,7 +554,7 @@ func (m *Mesh) registerWithRelay() {
 	// "using relay addr=128.140.55.128:51821 discovered=true", held a tunnel to
 	// that relay, discovered k11 through it, and never established a tunnel —
 	// because its registration had gone to a blind relay nobody else used.
-	if !hasRelay(targets, rl.addr) {
+	if rl.ok && !hasRelay(targets, rl.addr) {
 		t, ok := m.targetFor(rl.addr)
 		if !ok {
 			// Found by discovery, which is always a member of this mesh and so
@@ -539,6 +562,11 @@ func (m *Mesh) registerWithRelay() {
 			t = relayTarget{addr: rl.addr, key: m.relayKey}
 		}
 		targets = append(targets, t)
+	}
+	for _, t := range disc {
+		if !hasRelay(targets, t.addr) {
+			targets = append(targets, t)
+		}
 	}
 	// One frame per relay, because the key and the handle both depend on which
 	// relay it is going to: a member sees our tunnel key, a stranger sees a tag.
@@ -645,7 +673,7 @@ func (m *Mesh) targetFor(addr netip.AddrPort) (relayTarget, bool) {
 			return t, true
 		}
 	}
-	return relayTarget{}, false
+	return m.discoveredTarget(addr)
 }
 
 // probeAll probes every known peer's candidates.
