@@ -192,6 +192,19 @@ type Config struct {
 	// carry RLN proofs; unset, RLN stays off, as it was before.
 	RLNHelper string
 
+	// RelayDiscovery is how this device looks up public blind relays
+	// (ADR-090): the logosctl binary and the libp2p_module .lgx for a Logos
+	// Core session the daemon starts for itself. Both unset, it does no
+	// lookups, and still uses the relays its peers name and share.
+	RelayDiscoveryLogosctl string
+	RelayDiscoveryModule   string
+
+	// RelayDiscover is "" (discovered relays only when nothing else is
+	// configured, advised or found in the roster), "only" (on this mesh, use
+	// discovered relays and nothing else: for testing discovery where other
+	// paths exist) or "off". Per mesh too.
+	RelayDiscover string
+
 	// MetricsPort serves Prometheus metrics on this node's mesh addresses
 	// (docs/metrics.md): what each peer's tunnel carried, what the delivery
 	// node exchanged, what the machine's interfaces moved. 0 turns it off.
@@ -1071,6 +1084,12 @@ func parseConfig(text string) (Config, error) {
 			c.DeliveryPort = p
 		case "rln_helper":
 			c.RLNHelper = unquote(val)
+		case "relay_discovery_logosctl":
+			c.RelayDiscoveryLogosctl = unquote(val)
+		case "relay_discovery_module":
+			c.RelayDiscoveryModule = unquote(val)
+		case "relay_discover":
+			c.RelayDiscover = unquote(val)
 		case "entry_nodes":
 			c.EntryNodes = parseArray(val)
 		case "name_servers":
@@ -1296,6 +1315,15 @@ func RenderConfig(c Config) (string, error) {
 	}
 	b.WriteString("\n# RLN proofs on this node's messages, from the RLN helper at this address\n")
 	b.WriteString("# (`shrooms-rln-helper`, ADR-086). Unset is off.\n")
+	if c.RelayDiscoveryLogosctl != "" {
+		fmt.Fprintf(&b, "relay_discovery_logosctl = %q\n", c.RelayDiscoveryLogosctl)
+	}
+	if c.RelayDiscoveryModule != "" {
+		fmt.Fprintf(&b, "relay_discovery_module = %q\n", c.RelayDiscoveryModule)
+	}
+	if c.RelayDiscover != "" {
+		fmt.Fprintf(&b, "relay_discover = %q\n", c.RelayDiscover)
+	}
 	if c.RLNHelper != "" {
 		fmt.Fprintf(&b, "rln_helper = %q\n", c.RLNHelper)
 	} else {
@@ -1491,6 +1519,9 @@ func RenderConfig(c Config) (string, error) {
 				fmt.Fprintf(&b, "mesh.%s.relay_blind = %q\n", label, "none")
 			} else if len(m.RelayBlind) > 0 {
 				fmt.Fprintf(&b, "mesh.%s.relay_blind = %s\n", label, formatArray(m.RelayBlind))
+			}
+			if m.RelayDiscover != "" {
+				fmt.Fprintf(&b, "mesh.%s.relay_discover = %q\n", label, m.RelayDiscover)
 			}
 			if m.RelayAddr != "" {
 				fmt.Fprintf(&b, "mesh.%s.relay_addr = %q\n", label, m.RelayAddr)

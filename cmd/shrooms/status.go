@@ -183,7 +183,9 @@ func cmdStatus(args []string) error {
 				m.Label, m.Overlay, m.Prefix, m.Iface, m.Peers,
 				relayNote(m), expiryNote(m.Expires), enrolNote(m))
 		}
-	} else if len(st.Meshes) == 1 {
+	}
+	printDiscoveredRelays(head, st, time.Now())
+	if len(st.Meshes) == 1 {
 		if u := st.Meshes[0].RelayUsing; u != "" {
 			// Which relay, and whose. "Somebody else's" is worth saying: it is
 			// carrying your traffic and cannot read it, and both halves of that
@@ -983,4 +985,44 @@ func natWords(mapping string) string {
 	default:
 		return "not known yet — fewer than two peers have reported where they see this node"
 	}
+}
+
+// printDiscoveredRelays says, per mesh that uses them, which public blind
+// relays service discovery gave it (ADR-090): the one this device is reached
+// through, whether it answers, and how the search is going.
+func printDiscoveredRelays(w io.Writer, st statusPayload, now time.Time) {
+	for _, m := range st.Meshes {
+		if m.RelayNamed == "" && len(m.RelayNamedByPeers) == 0 && m.RelayDiscover != "only" {
+			continue
+		}
+		mode := ""
+		if m.RelayDiscover == "only" {
+			mode = "  (relay_discover = only: no other relays on this mesh)"
+		}
+		switch {
+		case m.RelayNamed == "":
+			fmt.Fprintf(w, "discovered %s\tnone yet\t%s\n", m.Label, mode)
+		case m.RelayNamedAnswers:
+			fmt.Fprintf(w, "discovered %s\t%s\treached through it, run by somebody else%s\n", m.Label, m.RelayNamed, mode)
+		default:
+			fmt.Fprintf(w, "discovered %s\t%s\tnot answering yet%s\n", m.Label, m.RelayNamed, mode)
+		}
+		for _, p := range m.RelayNamedByPeers {
+			fmt.Fprintf(w, "  named by\t%s\n", p)
+		}
+	}
+	if l := st.RelayLookups; l != nil {
+		last := "never"
+		if !l.LastFound.IsZero() {
+			last = now.Sub(l.LastFound).Round(time.Second).String() + " ago"
+		}
+		fmt.Fprintf(w, "relay lookups\t%d of %d found one\tlast found %s%s\n", l.Found, l.Tried, last, errNote(l.LastError))
+	}
+}
+
+func errNote(e string) string {
+	if e == "" {
+		return ""
+	}
+	return "  !! " + e
 }
