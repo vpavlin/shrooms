@@ -10,9 +10,12 @@ android {
 
     defaultConfig {
         applicationId = "xyz.vpavlin.shrooms"
-        // The prebuilt liblogosdelivery is compiled against API 24, so nothing
-        // older can load it.
-        minSdk = 26
+        // What the node library is built for (ADR-088): our v0.41.0
+        // liblogosdelivery needs aligned_alloc (API 28) to load at all and
+        // calls memfd_create (API 30). The owner runs a current Android and
+        // nobody else uses the app; anyone who needs older rebuilds the
+        // library with a lower API (2026-12-02).
+        minSdk = 30
         targetSdk = 35
         // F-Droid orders by versionCode, not by name, so a publish with a code
         // that is not higher than the last is silently ignored. The publish
@@ -20,10 +23,10 @@ android {
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (project.findProperty("versionName") as String?) ?: "0.1-prototype"
 
-        // arm64 only. There is no x86_64 liblogosdelivery, so an emulator has
-        // no node — building the other ABIs would produce an APK that installs
-        // and then cannot start.
-        ndk { abiFilters += "arm64-v8a" }
+        // Phones, and the x86_64 emulator: our own library build has both
+        // (ADR-088). Not armeabi-v7a or x86, for which there is no
+        // liblogosdelivery: an APK with them would install and then not start.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     // Shrooms Agents' own key (docs/agents.md). Never in the repository:
@@ -40,7 +43,7 @@ android {
                 keyPassword = storePassword
                 storeType = "pkcs12"
                 // v1 (JAR) beside v2: no Android this app runs on needs it
-                // (minSdk 26), but the publisher's check verifies against
+                // (minSdk 30), but the publisher's check verifies against
                 // minSdk 19 and refuses an APK without it (2026-10-08).
                 enableV1Signing = true
                 enableV2Signing = true

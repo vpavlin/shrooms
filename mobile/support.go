@@ -117,7 +117,8 @@ func nodeConfig(cfg state.Config, learned ...string) waku.Config {
 	// one learned plus the preset's six — so adding ours cannot cut a phone
 	// off from the public fleet; it only gives it somewhere else to start.
 	// The preset's current fleet between the two (ADR-085): the phone's
-	// library carries the keys rotated out on 2026-11-27.
+	// library carries the keys rotated out on 2026-11-27. v0.41.0 does too:
+	// none of the six current peer IDs is in its .so (checked 2026-12-02).
 	entry := append(state.EntryNodesFor(cfg), learned...)
 	if len(entry) > 0 {
 		c["entryNodes"] = entry
@@ -132,14 +133,20 @@ func nodeConfig(cfg state.Config, learned ...string) waku.Config {
 
 // withFreePorts gives a phone's delivery node ports nobody else is holding.
 //
-// The Android library is v0.38.1 (vendored, revision e91aaa), and v0.38.1
-// binds FIXED defaults: TCP 60000 and discovery on UDP 9000
-// (tools/confutils/cli_args.nim at that tag). Every app embedding it does the
-// same, so whichever starts second fails — "failed to start waku discovery:
-// Address already in use". On 2026-10-01 a phone could not connect until the
-// Loam app, which embeds the same library, was force-stopped. The desktop
-// library (our July pin) picks random ports, which is why this never showed
-// there and could not be reproduced on a laptop.
+// The Android library was v0.38.1 until 2026-12 (ADR-088), and it binds FIXED
+// defaults: TCP 60000 and discovery on UDP 9000 (tools/confutils/cli_args.nim
+// at that tag). Every app embedding it does the same, so whichever starts
+// second fails — "failed to start waku discovery: Address already in use". On
+// 2026-10-01 a phone could not connect until the Loam app, which embeds the
+// same library, was force-stopped. The desktop library (our July pin) picked
+// random ports, which is why this never showed there.
+//
+// v0.41.0, which the phone now runs, has the same fixed defaults, and Loam
+// still embeds v0.38.1 with them. The ld040 binding asks for kernel-picked
+// ports itself when none are given (waku.asBefore), so this is now the second
+// of two guards; it stays because it is the one a test can check without the
+// library (freeports_test.go), and because explicit ports are what reach the
+// library either way.
 //
 // A phone publishes no delivery address (it is an Edge node; ADR-031's boot
 // addresses come only from Core relays), so its ports need not be stable, only
