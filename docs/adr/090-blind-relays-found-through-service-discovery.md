@@ -176,15 +176,19 @@ reported:
   (3 in 45 from a client, above), this is what makes discovery usable: the
   mesh needs one lucky lookup, not one per device. A phone, which runs no
   Logos Core and so cannot look up at all, gets relays only this way.
-- **It fits the announce as it is.** Every announce carrying a credential is
-  already padded to 1024 bytes (it outgrew 512 when credentials arrived); the
-  largest we could build, a long name, four endpoints with IPv6 and a
-  bootstrap address, is 766, leaving about 250. A relay is an address and
-  port, 25–40 bytes in the JSON, so the named relay plus two candidates take
-  at most about 120. When an announce is too large, the candidates go first,
-  then the bootstrap address, then endpoints as today; the device's own
-  named relay goes last of all, because for a device nobody can dial it is
-  the only way in.
+- **It fits the announce as it is, for the devices that need it.** Every
+  announce carrying a credential is padded to 1024 bytes. Measured with the
+  framing senders use today (JSON around the JSON body, which base64-encodes
+  the body again; `control.emitCompact` is still off), a long name and four
+  endpoints with IPv6 come to 875 bytes, and with three relays 975. A
+  bootstrap address adds about 150, but only a public Core relay sends one,
+  and a public node never needs a discovered relay. (A first estimate here,
+  766 bytes and 250 free, measured the compact framing nobody sends yet:
+  corrected 2026-12-03.) When an announce is too large, the candidates go
+  first, then the bootstrap address, then endpoints as today; the device's
+  own named relay goes last of all, because for a device nobody can dial it
+  is the only way in. Turning the compact framing on would give back about
+  250 bytes.
 - **The admin may choose one relay, or a few, for the whole mesh instead.**
   That is ADR-034's signed advice, unchanged, and it takes precedence over
   discovery. What's new is tooling to find candidates: `shrooms admin relay
