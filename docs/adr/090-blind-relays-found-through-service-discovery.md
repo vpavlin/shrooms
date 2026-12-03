@@ -56,6 +56,17 @@ reported:
   advertiser. A relay therefore needs a few minutes after it starts before
   anyone can find it, and must keep its advertisement up rather than
   re-advertising often.
+- **Finding a sparse service is unreliable today.** Over the afternoon of
+  2026-12-03, lookups for `/shrooms/blind-relay/1` (one or two advertisers)
+  succeeded about 3 times in 40-odd tries, each time some 7 minutes after a
+  fresh advertiser started, then timed out again; lookups for `/logos/delivery`
+  (many advertisers) answered every time from the same client. An advertiser
+  left running for an hour stopped being found at all, and registrars reset its
+  registration streams; restarted, it was found again. A signed record of our
+  own carrying `/udp/51821` (`createXpr`, advertised as a second service) was
+  never found in 25 minutes, but with lookups this unreliable that does not
+  show it is refused. Asked of proteus/anoncomms. This is the first thing to
+  settle before building on it.
 - **The record carries the advertiser's libp2p addresses (TCP), not the
   relay's UDP endpoint.** To carry the UDP endpoint, either publish a signed
   record of our own with a `/udp/` address (the `advertisement` argument), or
