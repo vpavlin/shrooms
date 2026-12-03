@@ -67,7 +67,11 @@ jobs:
           ${{ matrix.arch }} runner, from shrooms ${{ github.sha }}. Changes to
           upstream: logging compiled at INFO rather than TRACE, and, on a
           revision older than upstream #4513, docker/patches/0001-subscribe-only-configured-shards.patch
-          (a Core node relays only its configured shards, shrooms ADR-067).
+          (a Core node relays only its configured shards, shrooms ADR-067),
+          and, where upstream still copies the RLN reply with allocShared0,
+          docker/patches/0002-rln-response-from-a-foreign-thread.patch
+          (an RLN reply from a thread Nim did not create no longer crashes;
+          upstream logos-delivery#4903).
 
           Upstream: https://github.com/logos-messaging/logos-delivery
           Licensed Apache-2.0 OR MIT by its authors. See LICENSE-UPSTREAM.txt.
