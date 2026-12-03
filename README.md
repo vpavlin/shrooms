@@ -228,11 +228,11 @@ $ make deps                                            # build from source in a 
 
 liblogosdelivery has no canonical distribution, so `make deps-release`
 (`scripts/fetch-lib.sh`) downloads one from
-[this repo's releases](https://github.com/vpavlin/shrooms/releases/tag/deps-v3)
+[this repo's releases](https://github.com/vpavlin/shrooms/releases/tag/deps-v5)
 (Apache-2.0 OR MIT) for amd64 or arm64, and refuses it unless it matches its
-sha256 in `deps/CHECKSUMS`. That copy is built from source at the pinned
-revision, with the Core shard patch
-([ADR-067](docs/adr/067-a-core-node-relays-its-own-shard.md)), by the same
+sha256 in `deps/CHECKSUMS`. That copy is logos-delivery v0.41.0 built from
+source, with one patch: an RLN reply from a thread Nim did not create no longer
+crashes (upstream logos-delivery#4903, ADR-086). It is built by the same
 `docker/build-lib.Dockerfile` that `make deps` runs. Building it yourself takes
 tens of minutes; set `GITHUB_TOKEN`, since GitHub refuses the build's burst of
 anonymous clones.

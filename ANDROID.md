@@ -104,14 +104,16 @@ The build runs in a container (`golang:1.26.11`, the core's Go): gomobile needs
 a JDK, which the core does not, and the host SDK/NDK is mounted rather than
 re-downloaded.
 
-The Android `liblogosdelivery.so` is not ours to build: `make android-deps`
-(`scripts/fetch-android-lib.sh`) takes it from another project that vendors it,
-at a pinned commit, and checks each file against `deps/CHECKSUMS`.
+The Android `liblogosdelivery.so` is our own build of logos-delivery v0.41.0
+with one Android-only patch (ADR-088): `make android-deps`
+(`scripts/fetch-android-lib.sh`) fetches `0.41.0-android.1` from the release
+directory and checks the tarball and each file against `deps/CHECKSUMS`.
 
 ### A2 + A3 — the app
 
 **✅ Shipping, in daily use on a real phone.** `make apk` builds
-`android/shrooms.apk`: arm64 only, all four native libraries, no stray ABIs.
+`android/shrooms.apk`: arm64-v8a and x86_64 (the emulator), each with
+libgojni, liblogosdelivery and librln, aligned for 16 KB pages (ADR-088).
 Three variants, from `scripts/build-apk.sh`:
 
 - `make apk`: a debug build, `xyz.vpavlin.shrooms`.
