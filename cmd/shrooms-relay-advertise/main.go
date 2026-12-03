@@ -51,19 +51,18 @@ func main() {
 }
 
 type config struct {
-	relay        netip.AddrPort // the relay's public UDP endpoint, as devices dial it
-	probeAt      string         // where to probe it from here
-	relayBin     string         // shrooms-relay, for -probe
-	logosctl     string
-	session      string
-	module       string // libp2p_module .lgx
-	libp2pPort   int
-	publicIP     netip.Addr
-	bootstrap    string // file with the network's Kad bootstrap nodes; empty for logos.test
-	statusAddr   string
-	probeEvery   time.Duration
-	lookupEvery  time.Duration
-	startTimeout time.Duration
+	relay       netip.AddrPort // the relay's public UDP endpoint, as devices dial it
+	probeAt     string         // where to probe it from here
+	relayBin    string         // shrooms-relay, for -probe
+	logosctl    string
+	session     string
+	module      string // libp2p_module .lgx
+	libp2pPort  int
+	publicIP    netip.Addr
+	bootstrap   string // file with the network's Kad bootstrap nodes; empty for logos.test
+	statusAddr  string
+	probeEvery  time.Duration
+	lookupEvery time.Duration
 }
 
 func parse() (config, error) {
@@ -95,7 +94,7 @@ func parse() (config, error) {
 
 	c := config{probeAt: *probeAt, relayBin: *relayBin, logosctl: *logosctl, session: *session,
 		module: *module, libp2pPort: *libp2pPort, bootstrap: *bootstrap, statusAddr: *statusAddr,
-		probeEvery: *probeEvery, lookupEvery: *lookupEvery, startTimeout: 60 * time.Second}
+		probeEvery: *probeEvery, lookupEvery: *lookupEvery}
 	var err error
 	if c.relay, err = netip.ParseAddrPort(*relay); err != nil {
 		return c, fmt.Errorf("-relay %q: want the public ip:port devices dial (no names: the record carries an address): %v", *relay, err)
@@ -139,12 +138,19 @@ func run() error {
 		}
 	}
 
-	daemon, err := startSession(ctx, c, log)
-	if err != nil {
-		return err
+	opts := relaydisco.Options{Logosctl: c.logosctl, Dir: c.session, Module: c.module,
+		Port: c.libp2pPort, PublicIP: c.publicIP, Log: os.Stderr}
+	if c.bootstrap != "" {
+		b, err := os.ReadFile(c.bootstrap)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(b, &opts.Bootstrap); err != nil {
+			return fmt.Errorf("%s: want a JSON list of {peerId, addrs}: %v", c.bootstrap, err)
+		}
 	}
-	s := &relaydisco.Session{Bin: c.logosctl, Dir: c.session}
-	if err := bringUp(ctx, s, c); err != nil {
+	s, daemon, err := relaydisco.Start(ctx, opts)
+	if err != nil {
 		return err
 	}
 	peer, err := s.PeerID(ctx)
@@ -156,72 +162,6 @@ func run() error {
 
 	a := &advertiser{c: c, s: s, st: st, log: log, peer: peer}
 	return a.loop(ctx, daemon)
-}
-
-// startSession starts the Logos Core daemon for this process alone. The libp2p
-// configuration goes in the environment because libp2p_module reads it only
-// as it loads: once the module has made its default node, createNode refuses.
-func startSession(ctx context.Context, c config, log *slog.Logger) (<-chan error, error) {
-	if err := os.MkdirAll(c.session, 0o700); err != nil {
-		return nil, err
-	}
-	cfg, err := libp2pConfig(c)
-	if err != nil {
-		return nil, err
-	}
-	cfgPath := filepath.Join(c.session, "libp2p.json")
-	if err := os.WriteFile(cfgPath, cfg, 0o600); err != nil {
-		return nil, err
-	}
-	cmd := exec.CommandContext(ctx, c.logosctl, "-D")
-	cmd.Env = append(os.Environ(), "LOGOSCTL_CONFIG_DIR="+c.session, "LIBP2P_MODULE_CONFIG="+cfgPath)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("starting logosctl: %w", err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-
-	deadline := time.Now().Add(c.startTimeout)
-	for {
-		status := exec.CommandContext(ctx, c.logosctl, "status")
-		status.Env = append(os.Environ(), "LOGOSCTL_CONFIG_DIR="+c.session)
-		if status.Run() == nil {
-			return done, nil
-		}
-		select {
-		case err := <-done:
-			return nil, fmt.Errorf("logosctl daemon exited while starting: %v", err)
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(time.Second):
-		}
-		if time.Now().After(deadline) {
-			return nil, errors.New("logosctl daemon did not answer within a minute")
-		}
-		log.Debug("waiting for the logos core daemon")
-	}
-}
-
-// bringUp installs and starts libp2p_module with discovery.
-func bringUp(ctx context.Context, s *relaydisco.Session, c config) error {
-	steps := [][]string{
-		{"package", "install", "-y", "--file", c.module},
-		{"module", "load", "libp2p_module"},
-	}
-	for _, args := range steps {
-		cmd := exec.CommandContext(ctx, c.logosctl, append([]string{"-j"}, args...)...)
-		cmd.Env = append(os.Environ(), "LOGOSCTL_CONFIG_DIR="+c.session)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("logosctl %v: %v: %s", args, err, firstLine(string(out)))
-		}
-	}
-	for _, m := range []string{"start", "discoStart"} {
-		if _, err := s.Call(ctx, m); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 type advertiser struct {
