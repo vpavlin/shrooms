@@ -100,7 +100,9 @@ reported:
   responding; call rebuild" on both nodes within two minutes while both
   worked (logos-libp2p-module#134), so a watchdog cannot go by it yet. So a
   device must treat discovery as a background search that mostly fails: keep
-  looking, cache what it finds, and never wait on one lookup. Write-up:
+  looking, cache what it finds, and never wait on one lookup. Reported as
+  logos-libp2p-module#136, with data added to #126 (a node's second service).
+  Write-up:
   https://data.vpavlin.xyz/u/PuhtSyA2gy/shrooms-service-discovery-field-notes-2026-12-03.md
 - **The record carries the advertiser's libp2p addresses (TCP), not the
   relay's UDP endpoint**, unless we publish a signed record of our own:
