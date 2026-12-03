@@ -144,6 +144,31 @@ reported:
   its own lookup found. No mesh-wide agreement is needed, and differing DHT
   views can't strand a pair: the receiver's choice decides. This is the only
   part that travels over Delivery, and it's mesh traffic, not discovery.
+
+  How that works with the relay as built (found mapping the code,
+  2026-12-03): today no device tells another which blind relay to use; both
+  compute the same one from the same list, the config or the admin's advice.
+  A discovered relay is not on a shared list, so:
+  - a peer that has no direct path to a device that named a relay **registers
+    at that relay too**, then tunnels to the device's handle there. It has to:
+    the device answers through the same relay to the peer's handle, which
+    exists only once the peer is registered;
+  - to reach a peer that names no relay, a device uses its own named relay,
+    where that peer registers because the device named it. So each device is
+    registered at its own relay and at the relays of the peers it needs, and
+    the cap on registrations counts those, not a mesh-wide list;
+  - only relays that answered the routability challenge are named, and a
+    peer runs the challenge itself before it registers, as for any relay;
+  - a peer on a build that doesn't read the field ignores it and keeps the
+    paths it has (direct, a member relay), so a mixed mesh degrades to
+    today's behaviour rather than breaking.
+- **Lookups run in the daemon's own Logos Core session,** as ADR-089 means
+  the session to be: the daemon starts it, with `libp2p_module` from the same
+  pinned build the advertiser uses. A device without one (a phone, a daemon in
+  a container) does no lookups and still uses the relays its peers name and
+  share. A per-mesh switch, `relay_discover = "only"`, ignores configured,
+  advised and member relays on that mesh, for testing discovery where other
+  paths exist; it is logged and shown in status.
 - **What one device finds, the mesh can use.** A device also announces up to
   two other relays it found and verified, as candidates. A member without a
   relay of its own tries those before waiting on a lookup of its own; it
