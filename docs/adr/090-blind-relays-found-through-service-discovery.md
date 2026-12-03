@@ -48,7 +48,19 @@ reported:
   at 150 it worked, though `kadWaitBootstrap` still timed out. The RLN
   allocation client's "discovery not joined (0 peers)" may be the same limit.
   Making the plugin the preset default (logos-delivery#4890) is still open.
-  Advertising from a NAT'd node, a relay's side, is not yet tried.
+  **Advertising works too** (2026-12-03): a `libp2p_module` node on the vps
+  (`natExplicitIp` 128.140.55.128, TCP 9102) advertised `/shrooms/blind-relay/1`
+  with test data, and a lookup from the laptop found it, with the right peer
+  id, public address and data, about 7 minutes after advertising began. Until
+  then lookups timed out: the registrars' waiting-time admission for a new
+  advertiser. A relay therefore needs a few minutes after it starts before
+  anyone can find it, and must keep its advertisement up rather than
+  re-advertising often.
+- **The record carries the advertiser's libp2p addresses (TCP), not the
+  relay's UDP endpoint.** To carry the UDP endpoint, either publish a signed
+  record of our own with a `/udp/` address (the `advertisement` argument), or
+  keep a fixed convention between the libp2p port and the relay's UDP port on
+  the same IP. The service data stays the relay's 32-byte key.
 
 ## Decision
 
@@ -105,8 +117,8 @@ reported:
   ADR-089 that is `libp2p_module` in the daemon's own Logos Core session. Before
   that, it means linking the Nim libp2p library's `libp2p_ctx_service_disco_*`
   functions, or running a sidecar.
-- Discovery itself answers on logos.test today. What is untried: advertising
-  our own service there, and how stable lookups are across devices.
+- Discovery answers lookups and takes our advertisements on logos.test today.
+  Untried: how stable lookups are across devices, and over days.
 
 ## What would change our mind
 
