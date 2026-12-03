@@ -1,12 +1,14 @@
 // Package waku is a cgo binding over liblogosdelivery (Logos Delivery / Waku).
 //
 // Two bindings, one API, chosen at build time (ADR-071):
-//   - binding_legacy.go, the default: the July 2026 pin (7a3a064b) and the
-//     prebuilt Android library, with one global event callback and a struct
-//     ABI.
-//   - binding_ld040.go, with -tags ld040: v0.40, whose calls go through
-//     nim-ffi 0.3's typed helpers (CBOR underneath) and whose events come
-//     through per-event listeners.
+//   - binding_ld040.go, the default since 2026-11-30: v0.40 and later
+//     (v0.41.0 in deps-v4), whose calls go through nim-ffi 0.3's typed
+//     helpers (CBOR underneath) and whose events come through per-event
+//     listeners.
+//   - binding_legacy.go, with -tags legacy: the July 2026 pin (7a3a064b) and
+//     the prebuilt Android library, with one global event callback and a
+//     struct ABI. Nothing builds with it since the phone moved to our own
+//     v0.41.0 Android build (ADR-088); it goes in a change of its own.
 //
 // Both take the same flat config, by WakuNodeConf field names. The legacy one
 // goes when every node, phones included, runs v0.40.

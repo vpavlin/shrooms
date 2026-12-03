@@ -216,6 +216,10 @@ RUN if ! grep -q '^install-nim:' Makefile; then make tinycbor; fi
 # this, which is why only the from-source path was broken — and why it looked
 # like the upstream breakage it was filed under rather than a missing COPY here.
 #
+# v0.41 writes it to build/generated (ffiOutputDir) instead, so both are
+# copied; and the kernel and RLN plugin headers beside it, which ADR-086's
+# RLN backend includes (2026-11-30).
+#
 # Staged into one directory rather than copied straight out of the tree: mkdir
 # -p means a revision that does not generate the header exports an empty
 # directory instead of failing the COPY, so this file keeps working across a
@@ -225,6 +229,8 @@ RUN mkdir -p /out/generated \
     && cp library/liblogosdelivery.h /out/ \
     && cp .ld-rev /out/ \
     && { cp -a library/generated/. /out/generated/ 2>/dev/null || true; } \
+    && { cp -a build/generated/. /out/generated/ 2>/dev/null || true; } \
+    && { cp library/liblogosdelivery_kernel.h library/liblogosdelivery_rln.h /out/ 2>/dev/null || true; } \
     && if [ -f build/libtinycbor.a ]; then \
            cbor=$(ls -dt nimbledeps/pkgs2/ffi-*/ffi/codegen/templates/cpp/vendor/tinycbor | head -1) \
            && mkdir -p /out/tinycbor \

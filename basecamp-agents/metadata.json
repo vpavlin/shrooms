@@ -1,14 +1,125 @@
 {
   "name": "shrooms_agents",
   "display_name": "Shrooms Agents",
-  "version": "0.59.0",
+  "version": "0.63.0",
   "type": "ui_qml",
   "category": "network",
-  "description": "Talk to the Claude Code sessions on this machine, and over a Shrooms mesh on your others, and approve what they want to do: streamed replies, permission prompts, files and voice notes, transcribed on the agent's machine. What grows out of the mycelium. Needs shrooms_core and shrooms-agent; a mesh only for more than one machine (docs/agents.md).",
+  "description": "Talk to the Claude Code sessions on this machine, and over a Shrooms mesh on your others, and approve what they want to do: streamed replies, permission prompts, files and voice notes, transcribed on the agent's machine. Also answers other apps' requests for AI (ai.ask, ai.chat, ai.session): Fileverse can chat about a document with one of your agents, which can search the web. What grows out of the mycelium. Needs shrooms_agents_core and shrooms-agent; a mesh only for more than one machine (docs/agents.md).",
   "view": "Main.qml",
   "icon": "icon.png",
   "dependencies": [
-    "shrooms_core"
+    "shrooms_agents_core"
+  ],
+  "provides": [
+    {
+      "intent": "ai.ask",
+      "params": [
+        {
+          "name": "prompt",
+          "type": "string",
+          "required": true,
+          "description": "What to do, e.g. \"Summarize this in three bullet points\""
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "required": false,
+          "description": "The text to work on (up to 64 KB)"
+        },
+        {
+          "name": "system",
+          "type": "string",
+          "required": false,
+          "description": "A system prompt"
+        },
+        {
+          "name": "minPrivacy",
+          "type": "string",
+          "required": false,
+          "description": "The least private tier the app accepts: standard, no-retention, tee, tee-e2ee or local"
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "required": false,
+          "description": "A preferred model (the user decides)"
+        }
+      ]
+    },
+    {
+      "intent": "ai.chat",
+      "params": [
+        {
+          "name": "messages",
+          "type": "array",
+          "required": true,
+          "description": "OpenAI chat messages: [{role, content}]"
+        },
+        {
+          "name": "minPrivacy",
+          "type": "string",
+          "required": false,
+          "description": "The least private tier the app accepts"
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "required": false,
+          "description": "A preferred model (the user decides)"
+        },
+        {
+          "name": "temperature",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "maxTokens",
+          "type": "number",
+          "required": false
+        }
+      ]
+    },
+    {
+      "intent": "ai.session",
+      "params": [
+        {
+          "name": "title",
+          "type": "string",
+          "required": true,
+          "description": "What the conversation is about, shown to the user (e.g. the document's title)"
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "required": false,
+          "description": "One line on what the app will do, e.g. \"Chat about this document and suggest edits\""
+        },
+        {
+          "name": "system",
+          "type": "string",
+          "required": false,
+          "description": "The system prompt for the whole conversation"
+        },
+        {
+          "name": "document",
+          "type": "string",
+          "required": false,
+          "description": "The document the conversation is about (up to 64 KB here; later versions go through sessionChat)"
+        },
+        {
+          "name": "minPrivacy",
+          "type": "string",
+          "required": false,
+          "description": "The least private tier the app accepts"
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "required": false,
+          "description": "A preferred model (the user decides)"
+        }
+      ]
+    }
   ],
   "nix": {
     "packages": {

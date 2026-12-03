@@ -53,9 +53,15 @@ shrooms (VPN, the mesh) ───┘  the network all of them run over
     is no mesh client: the shrooms app's "agents" link opens it and hands over
     the peers it can reach, and an agent lists the mesh as its machine sees it
     (`/v1/peers`), so knowing one finds the rest.
-  - **Basecamp:** `shrooms_agents`, a view of its own that shares
-    `shrooms_core` — which does all the networking, since Basecamp's sandbox
-    forbids it in a view, on threads of its own so no call freezes the window.
+  - **Basecamp:** `shrooms_agents`, a view of its own with a core of its own,
+    `shrooms_agents_core` — which does all the networking, since Basecamp's
+    sandbox forbids it in a view, on threads of its own so no call freezes the
+    window. Until 2026-11-27 it shared the mesh's `shrooms_core` (ADR-084).
+  - **Other Basecamp apps** can ask for an agent: the view answers Basecamp's
+    `ai.ask`, `ai.chat` and `ai.session`, and its core serves the
+    `ai-session/1` turns, so Fileverse's AI chat can talk about a document with
+    an agent that searches the web. A new sealed agent is the default, since a
+    document can carry instructions (ADR-084).
 - One repository, one set of tools.
 - **Not only Claude Code.** Sessions run on a pluggable harness: Claude Code,
   or pi (on any model pi is set up with, a local one included), with more to
@@ -201,7 +207,7 @@ reaches a speech service.
 | `GET /v1/usage` | `?since=2006-01-02` | `{machine, rows, limits, credits}`: usage, plan limits and credits (below). `machine` is the hostname |
 | `GET /v1/conversations` | `?limit=N` | `{conversations: [{id, dir, modified, size, last_user, last_assistant, adopted_by, terminals: [{pid, dir, tmux, args}]}]}`, newest first (30 by default, at most 200): this machine's Claude Code conversations — where each ran, its last exchange, the session continuing it, and any terminal `claude` open in the same directory (with its tmux session). Only those whose directory is on this machine |
 | `POST /v1/terminals/{pid}/stop` | | 204: end a terminal's `claude` so its conversation can be continued here; only Claude Code run by this user by hand (404 otherwise) |
-| `GET /v1/peers` | | `{peers: [{name, mesh, overlay}]}`: the mesh as this machine sees it, so a client that knows one agent finds the rest. Names and mesh addresses only: what any member already sees |
+| `GET /v1/peers` | | `{peers: [{name, mesh, overlay, online}], self: [{name, mesh, overlay}]}`: the mesh as this machine sees it, so a client that knows one agent finds the rest, and this machine on each of its meshes. `online` as the daemon last said, within a minute (an agent from before it leaves it out); Basecamp's Agents view looks for agents only on those (ADR-084). Names and mesh addresses only: what any member already sees |
 
 ### Tasks and A2A
 

@@ -1,5 +1,4 @@
 #include "shrooms_core_impl.h"
-#include "shrooms_agents.h"
 
 #include <cctype>
 #include <cerrno>
@@ -415,6 +414,23 @@ std::string logsPath(const std::string& sinceMs)
 }
 
 /**
+ * Makes a directory and every missing parent, like mkdir -p; true when it
+ * exists afterwards. A plain mkdir per level failed on a fresh machine with no
+ * ~/.local yet. (The agents' copy of this went with them to
+ * shrooms_agents_core, ADR-084.)
+ */
+bool makeDirs(const std::string& path)
+{
+    if (path.empty()) return false;
+    struct stat st {};
+    if (::stat(path.c_str(), &st) == 0) return S_ISDIR(st.st_mode);
+    size_t cut = path.find_last_of('/');
+    if (cut != std::string::npos && cut > 0 && !makeDirs(path.substr(0, cut))) return false;
+    if (::mkdir(path.c_str(), 0700) == 0) return true;
+    return errno == EEXIST && ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/**
  * Where view preferences live.
  *
  * Under XDG config rather than beside the daemon's own state: these belong to
@@ -435,7 +451,7 @@ std::string prefPath()
     base += "/shrooms";
     // Best effort, and the failure is handled by the write failing after it:
     // a preference that cannot be saved is not worth an error path of its own.
-    agents::makeDirs(base);
+    makeDirs(base);
     return base + "/view.conf";
 }
 
@@ -1138,269 +1154,4 @@ std::string ShroomsCoreImpl::cardPath(const std::string& adminKeysCsv)
     return "{\"bip32_path\":\"m/64265'/" + std::to_string(account) + "'/0'\",\"account\":" +
            std::to_string(account) + ",\"known\":" + (known ? "true" : "false") +
            (from.empty() ? std::string() : ",\"from\":" + jsonString(from)) + "}";
-}
-
-// --- agents ------------------------------------------------------------------
-//
-// The hub lives here rather than as a member: the module glue reads the class
-// declaration, and it has no reason to see the threads behind these methods.
-
-namespace {
-
-agents::Hub& hub()
-{
-    static agents::Hub h;
-    return h;
-}
-
-bool safeSession(const std::string& s)
-{
-    if (s.empty() || s.size() > 64) return false;
-    for (unsigned char c : s) {
-        if (!std::isalnum(c) && c != '.' && c != '_' && c != '-') return false;
-    }
-    return true;
-}
-
-}  // namespace
-
-std::string ShroomsCoreImpl::agentsFind(const std::string& peers)
-{
-    hub().find(peers);
-    return hub().found();
-}
-
-std::string ShroomsCoreImpl::agentsFindSince(const std::string& peers, const std::string& since)
-{
-    hub().find(peers);
-    // since is "HOSTS/TASKS", the two generations the view has. The hosts
-    // and the tasks go separately, each only when it changed: while a
-    // session works its hosts change every few seconds, and the tasks, far
-    // the larger, seldom. The generations first: a change between these
-    // reads and the lists is seen next time.
-    std::string gen = std::to_string(hub().foundGeneration());
-    std::string tgen = std::to_string(hub().tasksGeneration());
-    auto slash = since.find('/');
-    std::string sinceHosts = since.substr(0, slash);
-    std::string sinceTasks = slash == std::string::npos ? "" : since.substr(slash + 1);
-    std::string out = "{\"gen\":" + gen + ",\"tgen\":" + tgen;
-    out += gen == sinceHosts ? ",\"same\":true" : ",\"hosts\":" + hub().foundHosts();
-    if (tgen != sinceTasks) out += ",\"tasks\":" + hub().foundTasks();
-    return out + "}";
-}
-
-std::string ShroomsCoreImpl::agentWatch(const std::string& address, const std::string& session, const std::string& tail)
-{
-    if (!agents::isAgentAddress(address)) return errorJson("not an agent address", address);
-    if (!safeSession(session)) return errorJson("not a session name", session);
-    hub().watch(address, session, std::atoi(tail.c_str()));
-    // "events": this core tells the view when something changes (agentChanged).
-    return "{\"ok\":true,\"events\":true}";
-}
-
-std::string ShroomsCoreImpl::agentEvents(const std::string& after)
-{
-    return hub().events(std::atoll(after.c_str()));
-}
-
-std::string ShroomsCoreImpl::agentGet(const std::string& address, const std::string& path)
-{
-    if (!agents::safePath(path)) return errorJson("not an agent path", path);
-    std::string out, err;
-    if (!agents::request(address, "GET", path, "", 5, out, err)) return errorJson("agent", err);
-    return out;
-}
-
-std::string ShroomsCoreImpl::agentPost(const std::string& address, const std::string& path, const std::string& body)
-{
-    if (!agents::safePath(path)) return errorJson("not an agent path", path);
-    std::string out, err;
-    if (!agents::request(address, "POST", path, body, 8, out, err)) return errorJson("agent", err);
-    return out.empty() ? "{\"ok\":true}" : out;
-}
-
-std::string ShroomsCoreImpl::agentUpload(const std::string& address, const std::string& session, const std::string& localPath)
-{
-    if (!agents::isAgentAddress(address)) return errorJson("not an agent address", address);
-    if (!safeSession(session)) return errorJson("not a session name", session);
-    return "{\"job\":" + std::to_string(hub().upload(address, session, localPath)) + "}";
-}
-
-std::string ShroomsCoreImpl::agentVoice(const std::string& action)
-{
-    if (action == "setup") hub().voiceSetup();
-    else if (action == "remove") hub().voiceRemove();
-    else if (action != "state") return errorJson("unknown action", action);
-    return hub().voiceState();
-}
-
-std::string ShroomsCoreImpl::agentSpeak(const std::string& action, const std::string& text, const std::string& lang)
-{
-    if (action == "say") {
-        if (text.size() > 200 * 1024) return errorJson("too long to read", std::to_string(text.size()) + " bytes");
-        std::string why = hub().speak(text, lang == "cs");
-        return why.empty() ? "{\"ok\":true}" : errorJson("cannot read it aloud", why);
-    }
-    if (action == "stop") {
-        hub().speakStop();
-        return "{\"ok\":true}";
-    }
-    if (action != "state") return errorJson("unknown action", action);
-    std::string engine;
-    bool on = hub().speaking(engine);
-    return std::string("{\"speaking\":") + (on ? "true" : "false") + ",\"engine\":\"" + jsonEscape(engine) + "\"}";
-}
-
-std::string ShroomsCoreImpl::agentRecord(const std::string& action, const std::string& address, const std::string& session, const std::string& lang)
-{
-    if (action == "start") {
-        std::string why = hub().recordStart();
-        return why.empty() ? "{\"ok\":true}" : errorJson("cannot record", why);
-    }
-    if (action == "cancel") {
-        hub().recordCancel();
-        return "{\"ok\":true}";
-    }
-    if (action == "send") {
-        // The recording as a voice note: queued, sent, transcribed on the
-        // agent's machine and sent as the turn — nothing comes back here.
-        if (!agents::isAgentAddress(address)) return errorJson("not an agent address", address);
-        if (!safeSession(session)) return errorJson("not a session name", session);
-        std::string err;
-        std::string id = hub().recordSend(address, session, err);
-        if (id.empty()) return errorJson("cannot send it", err);
-        return "{\"id\":\"" + id + "\"}";
-    }
-    if (action != "stop") return errorJson("unknown action", action);
-    if (!agents::isAgentAddress(address)) return errorJson("not an agent address", address);
-    if (!safeSession(session)) return errorJson("not a session name", session);
-    std::string err;
-    long id = hub().recordStop(address, session, lang.empty() ? "auto" : lang, err);
-    if (id < 0) return errorJson("cannot stop", err);
-    return "{\"job\":" + std::to_string(id) + "}";
-}
-
-std::string ShroomsCoreImpl::agentJobs()
-{
-    return hub().jobs();
-}
-
-std::string ShroomsCoreImpl::agentQueue(const std::string& address, const std::string& session, const std::string& text)
-{
-    if (!agents::isAgentAddress(address)) return errorJson("not an agent address", address);
-    if (!safeSession(session)) return errorJson("not a session name", session);
-    if (text.find_first_not_of(" \t\r\n") == std::string::npos) return errorJson("an empty message", "");
-    return "{\"id\":\"" + hub().queueText(address, session, text) + "\"}";
-}
-
-namespace {
-std::vector<std::string> lines(const std::string& s)
-{
-    std::vector<std::string> out;
-    std::stringstream in(s);
-    std::string l;
-    while (std::getline(in, l))
-        if (!l.empty()) out.push_back(l);
-    return out;
-}
-}  // namespace
-
-std::string ShroomsCoreImpl::agentQueueFiles(const std::string& address, const std::string& session,
-                                             const std::string& text, const std::string& files)
-{
-    if (!agents::isAgentAddress(address)) return errorJson("not an agent address", address);
-    if (!safeSession(session)) return errorJson("not a session name", session);
-    auto fs = lines(files);
-    if (fs.empty() && text.find_first_not_of(" \t\r\n") == std::string::npos) return errorJson("an empty message", "");
-    // Only what agentKeep or agentPaste kept: a view names no other file.
-    std::string dir = hub().keptDir() + "/";
-    for (const auto& f : fs)
-        if (f.compare(0, dir.size(), dir) != 0 || f.find("/..") != std::string::npos) return errorJson("not a kept file", f);
-    return "{\"id\":\"" + hub().queueText(address, session, text, fs) + "\"}";
-}
-
-std::string ShroomsCoreImpl::agentKeep(const std::string& localPath)
-{
-    std::string err;
-    std::string file = hub().keepFile(localPath, err);
-    if (file.empty()) return errorJson("cannot attach it", err);
-    return "{\"file\":" + jsonString(file) + "}";
-}
-
-std::string ShroomsCoreImpl::agentGather(const std::string& addresses, const std::string& path)
-{
-    if (!agents::safePath(path)) return errorJson("not an agent path", path);
-    auto as = lines(addresses);
-    for (const auto& a : as)
-        if (!agents::isAgentAddress(a)) return errorJson("not an agent address", a);
-    return "{\"gather\":" + std::to_string(hub().gather(as, path)) + "}";
-}
-
-std::string ShroomsCoreImpl::agentGathered()
-{
-    return hub().gathered();
-}
-
-std::string ShroomsCoreImpl::agentOutbox()
-{
-    return hub().outbox();
-}
-
-std::string ShroomsCoreImpl::agentUnqueue(const std::string& id)
-{
-    return hub().unqueue(id) ? "{\"ok\":true}" : errorJson("not queued", id);
-}
-
-std::string ShroomsCoreImpl::agentSearch(const std::string& address, const std::string& session, const std::string& query)
-{
-    if (!agents::isAgentAddress(address)) return errorJson("not an agent address", address);
-    if (!safeSession(session)) return errorJson("not a session name", session);
-    return "{\"search\":" + std::to_string(hub().search(address, session, query)) + "}";
-}
-
-std::string ShroomsCoreImpl::agentSearched()
-{
-    return hub().searched();
-}
-
-std::string ShroomsCoreImpl::agentOpenUrl(const std::string& url)
-{
-    std::string err;
-    if (!hub().openUrl(url, err)) return errorJson("cannot open it", err);
-    return "{\"ok\":true}";
-}
-
-std::string ShroomsCoreImpl::agentPaste(const std::string&, const std::string&)
-{
-    std::string err;
-    std::string file = hub().pasteImage(err);
-    if (!err.empty()) return errorJson("cannot paste", err);
-    if (file.empty()) return "{\"none\":true}";
-    return "{\"file\":" + jsonString(file) + "}";
-}
-
-std::string ShroomsCoreImpl::agentMoveKept(const std::string& address, const std::string& from, const std::string& to)
-{
-    if (!agents::isAgentAddress(address)) return errorJson("not an agent address", address);
-    if (!safeSession(from) || !safeSession(to)) return errorJson("not a session name", from + " → " + to);
-    hub().renamed(address, from, to);
-    return "{\"ok\":true}";
-}
-
-std::string ShroomsCoreImpl::agentDelete(const std::string& address, const std::string& path)
-{
-    if (!agents::safePath(path)) return errorJson("not an agent path", path);
-    std::string out, err;
-    if (!agents::request(address, "DELETE", path, "", 8, out, err)) return errorJson("agent", err);
-    const std::string sessions = "/v1/sessions/";
-    if (path.compare(0, sessions.size(), sessions) == 0 && path.find('/', sessions.size()) == std::string::npos) {
-        agents::Hub::forgetHistory(address, path.substr(sessions.size()));
-    }
-    return "{\"ok\":true}";
-}
-
-void ShroomsCoreImpl::onContextReady()
-{
-    // Set once, before any of the hub's threads runs: they only read it.
-    hub().onChange = [this](const std::string& what) { agentChanged(what); };
 }

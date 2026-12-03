@@ -1,5 +1,5 @@
 // Drives the core's agent hub against a real shrooms-agent, the way the view
-// will: find, read, follow. Run by test/agents_check.sh; not part of the build.
+// will: find, read, follow. Built by hand against a real shrooms-agent; not part of the build.
 #include "../core/src/shrooms_agents.h"
 
 #include <algorithm>

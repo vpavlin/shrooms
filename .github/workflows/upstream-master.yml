@@ -61,7 +61,7 @@ jobs:
       # one cannot build against it, which is all this job reported from
       # 2026-10-22.
       - name: Build every package
-        run: make build-all LD_DIR=docker/build/lib TAGS=ld040
+        run: make build-all LD_DIR=docker/build/lib
 
       # build-vpn.Dockerfile copies the library from lib/ in the context. Not
       # staged here before, which nobody saw: the job never got this far.
@@ -71,7 +71,6 @@ jobs:
           VERSION=${GITHUB_REF_NAME:-dev} docker build \
             -f docker/build-vpn.Dockerfile \
             --build-arg VERSION=${GITHUB_REF_NAME:-dev} \
-            --build-arg TAGS=ld040 \
             --target dist -o dist .
           cp packaging/shrooms.service dist/
 

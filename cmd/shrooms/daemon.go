@@ -31,6 +31,7 @@ import (
 	"github.com/vpavlin/shrooms/internal/memstat"
 	"github.com/vpavlin/shrooms/internal/mesh"
 	"github.com/vpavlin/shrooms/internal/rendezvous"
+	"github.com/vpavlin/shrooms/internal/rln"
 	"github.com/vpavlin/shrooms/internal/state"
 	"github.com/vpavlin/shrooms/internal/topic"
 	"github.com/vpavlin/shrooms/internal/v4"
@@ -132,7 +133,10 @@ func cmdDaemon(args []string) error {
 	// with one learned address it dials seven, the learned one and the
 	// preset's six (this laptop's log, 2026-10-19, "Dialing multiple peers
 	// numOfPeers=7"). So a learned address cannot cut a node off the fleet.
-	entry := append([]string(nil), cfg.EntryNodes...)
+	// Configured, then the preset's current fleet as we carry it (ADR-085:
+	// the compiled-in one went stale when the fleet's keys rotated), then
+	// what peers published.
+	entry := state.EntryNodesFor(cfg)
 	if learned := st.BootPeers(time.Now()); len(learned) > 0 {
 		entry = append(entry, learned...)
 		log.Info("bootstrapping from addresses peers published",
@@ -194,6 +198,17 @@ func cmdDaemon(args []string) error {
 		log.Warn("could not keep a stable rendezvous identity; peers that "+
 			"bootstrap from this node will need a fresh address after a restart",
 			"err", err)
+	}
+	// RLN proofs on our messages (ADR-086), from the helper beside the daemon.
+	// The library takes its plugin before the node exists and reads it as
+	// "RLN is on". Not fatal: a node without proofs is what every node was
+	// before, and logos.test does not check them.
+	if cfg.RLNHelper != "" {
+		if err := waku.InstallRLN(rln.NewClient(cfg.RLNHelper)); err != nil {
+			log.Warn("RLN stays off", "helper", cfg.RLNHelper, "err", err)
+		} else {
+			log.Info("RLN on: proofs from the helper", "helper", cfg.RLNHelper)
+		}
 	}
 	node, err := waku.New(nodeCfg)
 	if err != nil {

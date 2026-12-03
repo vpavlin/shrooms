@@ -15,7 +15,9 @@ API=${ANDROID_API:-24}
 OUT=android/logosvpn.aar
 
 [ -d "$SDK/ndk/$NDK_VER" ] || { echo "no NDK at $SDK/ndk/$NDK_VER — set ANDROID_SDK/NDK_VER"; exit 1; }
-[ -f android/libs/arm64-v8a/liblogosdelivery.so ] || { echo "run 'make android-deps' first"; exit 1; }
+for abi in arm64-v8a x86_64; do
+    [ -f "android/libs/$abi/liblogosdelivery.so" ] || { echo "run 'make android-deps' first (no $abi library)"; exit 1; }
+done
 
 # gomobile must be the same version as the x/mobile the module already pins.
 #
@@ -49,30 +51,64 @@ docker run --rm \
         go install golang.org/x/mobile/cmd/gomobile@'"$MOBILE_VER"' golang.org/x/mobile/cmd/gobind@'"$MOBILE_VER"'
 
         export PATH=$PATH:/go/bin:/root/go/bin
-        export CGO_CFLAGS="-I/src/android/libs"
-        export CGO_LDFLAGS="-L/src/android/libs/arm64-v8a -llogosdelivery"
-        gomobile bind -target=android/arm64 -androidapi '"$API"' -o /src/'"$OUT"' .
-        # The container runs as root; hand the artefacts back or the host cannot
-        # even append to the file it just asked for.
-        chown "$HOST_UID:$HOST_GID" /src/'"$OUT"' 2>/dev/null || true
+        # The default (ld040) binding, as on the desktop (ADR-071, ADR-088).
+        # The generated header includes <tinycbor/cbor.h>, hence the top of
+        # android/libs; tinycbor/ itself too, as the desktop build has.
+        export CGO_CFLAGS="-I/src/android/libs -I/src/android/libs/tinycbor"
+        # One bind per architecture, merged below. gomobile builds every
+        # -target with the same CGO_LDFLAGS, and the library is per-ABI:
+        # with both ABI directories on -L, lld takes the first liblogosdelivery
+        # it finds and fails ("is incompatible with elf_x86_64") rather than
+        # skipping it, as GNU ld would. Checked with the NDK r27c clang.
+        for pair in arm64:arm64-v8a amd64:x86_64; do
+            arch=${pair%%:*}; abi=${pair#*:}
+            # 16 KB pages: the library is linked that way (ADR-088), and
+            # libgojni came out 4 KB aligned without this, which Android 15+
+            # devices with 16 KB pages refuse to load.
+            export CGO_LDFLAGS="-L/src/android/libs/$abi -llogosdelivery -Wl,-z,max-page-size=16384"
+            gomobile bind -target=android/$arch -androidapi '"$API"' -o /src/android/logosvpn-$arch.aar .
+            # The container runs as root; hand the artefacts back or the host
+            # cannot even append to the file it just asked for.
+            chown "$HOST_UID:$HOST_GID" /src/android/logosvpn-$arch.aar /src/android/logosvpn-$arch-sources.jar 2>/dev/null || true
+        done
         chown "$HOST_UID:$HOST_GID" /src/mobile/go.mod /src/mobile/go.sum 2>/dev/null || true
     '
 
+# Merge the two binds: the arm64 one is the base, and the amd64 one adds its
+# jni/x86_64/libgojni.so. The Java side gobind generates does not depend on the
+# architecture, so the two classes.jar must be the same; if they are not, the
+# merge would be quietly wrong, so it stops.
+tmp=$(mktemp -d); trap 'rm -rf "$tmp" android/logosvpn-arm64.aar android/logosvpn-amd64.aar android/logosvpn-arm64-sources.jar android/logosvpn-amd64-sources.jar' EXIT
+for arch in arm64 amd64; do
+    mkdir -p "$tmp/$arch" && ( cd "$tmp/$arch" && unzip -q "$OLDPWD/android/logosvpn-$arch.aar" )
+done
+cmp -s "$tmp/arm64/classes.jar" "$tmp/amd64/classes.jar" ||
+    { echo "the arm64 and amd64 binds differ in classes.jar; not merging"; exit 1; }
+cp android/logosvpn-arm64.aar "$OUT"
+[ -f android/logosvpn-arm64-sources.jar ] && cp android/logosvpn-arm64-sources.jar android/logosvpn-sources.jar
+
 # gomobile packages only what it built, so the prebuilt node and its
 # dependencies have to be added. Without them the .aar loads and then dies at
-# the first call into liblogosdelivery, which reads as a Go bug.
+# the first call into liblogosdelivery, which reads as a Go bug. Only the .so
+# files: libtinycbor.a is already inside libgojni. No libc++_shared.so any more:
+# the v0.38.1 library needed it, this one does not (NEEDED is libm, liblog,
+# librln, libdl, libc), and neither does librln or libgojni.
 echo "==> adding the native libraries"
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/jni/arm64-v8a"
-cp android/libs/arm64-v8a/*.so "$tmp/jni/arm64-v8a/"
-( cd "$tmp" && zip -qr "$OLDPWD/$OUT" jni )
+mkdir -p "$tmp/add/jni/arm64-v8a" "$tmp/add/jni/x86_64"
+cp "$tmp/amd64/jni/x86_64/libgojni.so" "$tmp/add/jni/x86_64/"
+for abi in arm64-v8a x86_64; do
+    cp "android/libs/$abi/liblogosdelivery.so" "android/libs/$abi/librln.so" "$tmp/add/jni/$abi/"
+done
+( cd "$tmp/add" && zip -qr "$OLDPWD/$OUT" jni )
 
 echo
 echo "==> $OUT ($(du -h "$OUT" | cut -f1))"
 unzip -l "$OUT" | grep -E '\.so|classes\.jar' | awk '{printf "    %-40s %8.1f MB\n", $4, $1/1048576}'
 
 # A missing dependency here is a runtime crash on a phone, a long way from here.
-for lib in libgojni.so liblogosdelivery.so librln.so libc++_shared.so; do
-    unzip -l "$OUT" | grep -q "$lib" || { echo "MISSING $lib"; exit 1; }
+for abi in arm64-v8a x86_64; do
+    for lib in libgojni.so liblogosdelivery.so librln.so; do
+        unzip -l "$OUT" | grep -q "jni/$abi/$lib" || { echo "MISSING jni/$abi/$lib"; exit 1; }
+    done
 done
-echo "    all four native libraries present"
+echo "    libgojni, liblogosdelivery and librln present for arm64-v8a and x86_64"

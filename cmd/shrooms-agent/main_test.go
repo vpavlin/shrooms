@@ -14,7 +14,7 @@ const sampleStatus = `{
     {"label": "office", "overlay": "fdb0:9afc:a5ef:388c:8264:7716:36fc:64eb"}
   ],
   "peers": [
-    {"name": "nothing", "mesh": "home", "overlay": "fd7b:15fb:5ec1:b2bf:31ab:8ad3:c152:728a", "overlay_v4": "198.18.57.99"},
+    {"name": "nothing", "mesh": "home", "overlay": "fd7b:15fb:5ec1:b2bf:31ab:8ad3:c152:728a", "overlay_v4": "198.18.57.99", "online": true},
     {"name": "vps", "mesh": "office", "overlay": "fdb0:9afc:a5ef:f167:7ad7:68b7:aca0:b9fa"},
     {"name": "laptop", "overlay": "fdb0:9afc:a5ef:388c::5"}
   ]
@@ -73,6 +73,11 @@ func TestPeersAreListedForDiscovery(t *testing.T) {
 	got, _ := p.list()
 	if len(got) != 3 || got[0].Name != "nothing" || got[0].Mesh != "home" || got[1].Overlay != "fdb0:9afc:a5ef:f167:7ad7:68b7:aca0:b9fa" {
 		t.Errorf("peers: %+v", got)
+	}
+	// Whether each is online, as the daemon said: Basecamp's Agents view
+	// looks only on those (ADR-084).
+	if len(got) == 3 && (!got[0].Online || got[1].Online) {
+		t.Errorf("online not passed on: %+v", got)
 	}
 }
 

@@ -1,0 +1,24 @@
+{
+  "name": "shrooms_agents_core",
+  "display_name": "Shrooms Agents Core",
+  "version": "0.1.1",
+  "type": "core",
+  "interface": "universal",
+  "category": "network",
+  "description": "The network side of Shrooms Agents: finds the coding-agent sessions on this machine and, over a Shrooms mesh, on the owner's others; follows their streams, sends messages, files and voice notes. Serves the ai-session/1 contract for Basecamp's ai.session intent, so an app such as Fileverse can chat about a document with an agent (ADR-084). Exists because a ui_qml app is sandboxed and may not open a socket or the network; this runs in its own process and can.",
+  "main": "shrooms_agents_core_plugin",
+  "dependencies": [],
+  "nix": {
+    "packages": {
+      "build": [],
+      "runtime": []
+    },
+    "external_libraries": [],
+    "cmake": {
+      "find_packages": [],
+      "extra_sources": [],
+      "extra_include_dirs": [],
+      "extra_link_libraries": []
+    }
+  }
+}

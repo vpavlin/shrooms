@@ -15,9 +15,10 @@ not described. That they are all here is checked; what they say is not.
 | `android/app/` | The app module; its Go core comes from `mobile/` through gomobile. |
 | `assets/` | Logos and icons, and the scripts that draw them. |
 | `basecamp/` | The Shrooms Basecamp view (`Main.qml`) and what it is built from. |
-| `basecamp-agents/` | The Shrooms Agents Basecamp view. |
-| `basecamp-agents/test/` | Its QML harness. |
-| `basecamp/core/` | `shrooms_core`, the C++ module behind both Basecamp views: it reaches the daemon and the agents. |
+| `basecamp-agents/` | The Shrooms Agents Basecamp view; it also answers other apps' requests for AI (ADR-084). |
+| `basecamp-agents/core/` | `shrooms_agents_core`, the C++ module behind the Agents view: it reaches the agents, and serves `ai-session/1` (ADR-084). |
+| `basecamp-agents/test/` | Its QML harness, and its core's check against a stand-in agent. |
+| `basecamp/core/` | `shrooms_core`, the C++ module behind the Shrooms view: it reaches the daemon. |
 | `basecamp/test/` | The views' test harnesses, run by `check.sh` in CI. |
 | `cmd/` | The commands; each is a Go package below. |
 | `deploy/` | Running pieces of the mesh elsewhere. |
@@ -61,6 +62,7 @@ not described. That they are all here is checked; what they say is not.
 | `cmd/shrooms` | Command shrooms is the mesh daemon and CLI. |
 | `cmd/shrooms-agent` | Command shrooms-agent runs this machine's coding-agent sessions (Claude Code, pi) and serves them to its user here and to the owner's other devices over the mesh (docs/agents.md). |
 | `cmd/shrooms-relay` | Command shrooms-relay forwards packets for meshes it is not a member of. |
+| `cmd/shrooms-rln-helper` | Command shrooms-rln-helper answers the daemon's RLN proofs (rln_helper in its config) from rln_module in a logosctl session on the host (ADR-086). |
 | `cmd/wakuspike` | Command wakuspike is spike S1: prove that a Go process can drive liblogosdelivery via cgo, join a Waku network, and complete a publish -> receive round trip through the event callback. |
 | `internal/agent` | Package agent runs coding-agent sessions — Claude Code, pi, and other harnesses (harness.go) — and serves them to the owner's other devices over the mesh (docs/agents.md). |
 | `internal/control` | Package control defines the mesh control-plane messages carried over Waku. |
@@ -83,6 +85,7 @@ not described. That they are all here is checked; what they say is not.
 | `internal/relay` | Package relay carries WireGuard traffic between peers that cannot reach each other directly. |
 | `internal/rendezvous` | Package rendezvous adapts a Logos Delivery node to the interfaces the protocol packages define. |
 | `internal/resolvconf` | Package resolvconf reads the name servers the machine itself resolves with. |
+| `internal/rln` | Package rln answers the RLN questions of the delivery library's plugin (liblogosdelivery_rln.h) for the daemon, through a helper on the host (ADR-086, stage 2). |
 | `internal/service` | Package service publishes local ports on the mesh under their own names. |
 | `internal/state` | Package state handles on-disk configuration and persistent device state. |
 | `internal/topic` | Package topic derives the mesh's rotating rendezvous content topics. |

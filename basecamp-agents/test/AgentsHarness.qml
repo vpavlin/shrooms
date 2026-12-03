@@ -109,6 +109,10 @@ Item {
         bridge: QtObject {
             // As Basecamp's logos object: subscribe, and the event signal.
             signal moduleEventReceived(string moduleName, string eventName, var data)
+            // Another app's request (ADR-084), and the one answer to it.
+            signal intentRequested(string requestId, string intent, var params, string requesterName)
+            property var responses: []
+            function respond(rid, ok, data, err) { responses.push({ rid: rid, ok: ok, data: data, err: err }) }
             property var subscribed: []
             function onModuleEvent(module, name) { subscribed.push(module + "/" + name); return true }
             function callModule(module, method, args) {
@@ -157,6 +161,28 @@ Item {
                           snippet: "[shrooms task jimmy:deep-1 \u2014 more from laptop.default (laptop/shrooms)]" } ] })
 
 
+                // What this machine's agent says of the mesh (GET /v1/peers),
+                // which the view reads since Agents has a core of its own.
+                if (method === "agentPeers") return JSON.stringify({
+                    self: [ { name: "desk", mesh: "office", overlay: "fdb0:9afc:a5ef:1111:2222:3333:4444:5555" } ],
+                    peers: [ { name: "laptop", mesh: "office", overlay: "fdb0:9afc:a5ef:388c:8264:7716:36fc:64eb", online: true } ] })
+                // The document chat (ADR-084), as the core answers it.
+                if (method === "aiOpen") {
+                    var ao = JSON.parse(args[2])
+                    top.aiOpened = top.aiOpened.concat([(args[1] === "" ? "new" : args[1]) + "|" + ao.sealed + "|" + ao.app])
+                    return JSON.stringify({ ok: true, sessionId: "sid-" + top.aiOpened.length, provider: "shrooms_agents_core",
+                                            api: "ai-session/1", model: "agent", connector: ao.sealed ? "doc-1" : args[1],
+                                            privacy: "standard", session: ao.sealed ? "doc-1" : args[1], created: !!ao.sealed })
+                }
+                if (method === "sessionChat") { top.aiTurns = top.aiTurns.concat([args[1]]); return JSON.stringify({ ok: true, jobId: "job-1", watchId: "job-1" }) }
+                if (method === "jobDelta") {
+                    top.aiPolls++
+                    var piece = top.aiPolls === 1 ? "_Searching the web: logos_" : ""
+                    return JSON.stringify({ ok: true, state: top.aiPolls >= 2 ? "done" : "running", done: top.aiPolls >= 2,
+                                            delta: piece, length: 26, offset: Number(args[1]) })
+                }
+                if (method === "job") return JSON.stringify({ ok: true, state: "done", text: "Three bullets.", connector: "mine", privacy: "standard" })
+                if (method === "closeSession") { top.aiClosed = top.aiClosed.concat([args[0]]); return JSON.stringify({ ok: true }) }
                 if (method === "status") return JSON.stringify({ name: "desk",
                     meshes: [ { label: "office", overlay: "fdb0:9afc:a5ef:1111:2222:3333:4444:5555" } ], peers: [
                     { name: "laptop", mesh: "office", overlay: "fdb0:9afc:a5ef:388c:8264:7716:36fc:64eb", online: true } ] })
@@ -253,10 +279,12 @@ Item {
                     return JSON.stringify({ next: upto, more: upto < top.events.length, connected: true, error: "",
                                             events: after >= top.events.length ? [] : top.events.slice(after, upto) })
                 }
+                if (method === "agentGet" && String(args[1]) === "/v1/harnesses" && top.aiDown)
+                    return JSON.stringify({ error: "agent", detail: "cannot reach fdb0::1: connection timed out" })
                 if (method === "agentGet" && String(args[1]) === "/v1/harnesses") return JSON.stringify({ harnesses: [
                     { name: "claude", title: "Claude Code", caps: { approve: true, takeover: true } },
                     { name: "pi", title: "pi", caps: { approve: false, takeover: false } } ],
-                    cage: { available: true, image: "localhost/shrooms-workbench:latest", ready: false, nix: true,
+                    cage: { available: true, image: "localhost/shrooms-workbench:latest", ready: false, nix: true, sealed: top.aiSealed,
                             images: ["localhost/shrooms-workbench:latest", "localhost/shrooms-workbench:desktop"] } })
                 if (method === "agentGet" && String(args[1]).indexOf("/v1/conversations") === 0 && top.noConversations) return JSON.stringify({ conversations: [] })
                 if (method === "agentGet" && String(args[1]).indexOf("/v1/conversations") === 0) return JSON.stringify({ conversations: [
@@ -413,8 +441,8 @@ Item {
             view.agentHosts = hostsKept
             // The core's event: read at once, and the poll only a safety net.
             var callsBefore = top.eventCalls
-            view.bridge.moduleEventReceived("shrooms_core", "agentChanged", ["events"])
-            view.bridge.moduleEventReceived("shrooms_core", "agentChanged", ["events"])
+            view.bridge.moduleEventReceived("shrooms_agents_core", "agentChanged", ["events"])
+            view.bridge.moduleEventReceived("shrooms_agents_core", "agentChanged", ["events"])
             var evInterval = view.pollState().split("/")[0]
             view.coreEvents = false
             Qt.callLater(function() {
@@ -1073,15 +1101,67 @@ Item {
     property bool narrowDone: false
     property bool quitWanted: false
     function finish() {
-        if (narrowDone) { Qt.quit(); return }
+        if (narrowDone && aiDone) { Qt.quit(); return }
         quitWanted = true
         narrowDeadline.start()
     }
     // Never hang the run on it: CI waited nine minutes for a reading that
     // never came. Say so, and end.
+    // Another app asks for AI (ADR-084): first an ai.session, answered with
+    // this module's core for the turns, on a new sealed agent; then an ai.ask,
+    // on one of the machine's own sessions, followed to its answer here.
+    property bool aiSealed: false
+    property bool aiDown: false
+    property var aiTurns: []
+    property int aiPolls: 0
+    property var aiOpened: []
+    property var aiClosed: []
+    property bool aiDone: false
+    property int aiStep: 0
+    Timer {
+        interval: 200; repeat: true
+        // After the rest has run, so its calls do not mix into theirs.
+        running: top.quitWanted && !top.aiDone && view.agentHosts.length > 0
+        onTriggered: {
+            var b = view.bridge
+            top.aiStep++
+            if (top.aiStep === 1) {
+                top.aiSealed = true
+                b.intentRequested("r1", "ai.session", { title: "Notes", purpose: "Chat about this document" }, "fileverse")
+            } else if (top.aiStep === 3) {
+                console.error("AIPAGE state=" + view.aiState + " pick=" + view.aiPick + " host=" + (view.aiHost ? view.aiHost.name : "none"))
+                view.aiAllow()
+            } else if (top.aiStep === 5) {
+                var r1 = b.responses.length > 0 ? b.responses[0] : null
+                console.error("AISESSION " + (r1 ? r1.rid + " " + r1.ok + " " + r1.data.provider + " " + r1.data.api + " "
+                              + r1.data.sessionId + " " + r1.data.privacy + " opened=" + top.aiOpened.join(",") : "none") + " state=" + view.aiState + "|END")
+                top.aiSealed = false
+                b.intentRequested("r2", "ai.ask", { prompt: "Summarise it", content: "The doc" }, "fileverse")
+            } else if (top.aiStep === 7) {
+                view.aiPick = view.aiHost.sessions[0].name
+                view.aiAllow()
+            } else if (top.aiStep >= 9 && top.aiStep < 50 && (b.responses.length >= 2 || top.aiStep > 40)) {
+                var r2 = b.responses.length > 1 ? b.responses[1] : null
+                console.error("AIASK " + (r2 ? r2.rid + " " + r2.ok + " " + r2.data.text + " " + r2.data.privacy : "none")
+                              + " turn=" + top.aiTurns.join(";") + " closed=" + top.aiClosed.join(",") + " state=" + view.aiState + "|END")
+                // A machine that cannot be reached: said, and Allow does nothing.
+                top.aiDown = true
+                b.intentRequested("r3", "ai.ask", { prompt: "Hello" }, "fileverse")
+                top.aiStep = 50
+            } else if (top.aiStep === 52) {
+                var before = b.responses.length
+                view.aiPick = "sealed"
+                view.aiAllow()
+                console.error("AIDOWN down=" + (view.aiHostDown !== "") + " state=" + view.aiState + " answered=" + (b.responses.length - before) + "|END")
+                view.aiDecline()
+                top.aiDone = true
+                if (top.quitWanted && top.narrowDone) Qt.quit()
+            }
+        }
+    }
     Timer {
         id: narrowDeadline
-        interval: 5000
+        interval: 9000
         onTriggered: { console.error("NARROW never ran"); Qt.quit() }
     }
     Timer {
@@ -1098,7 +1178,7 @@ Item {
             }
             view.listWidth = lw
             top.narrowDone = true
-            if (top.quitWanted) Qt.quit()
+            if (top.quitWanted && top.aiDone) Qt.quit()
         }
     }
     Timer {

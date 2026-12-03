@@ -12,6 +12,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         iptables \
         iputils-ping \
         libstdc++6 \
+        # OpenMP's runtime: logos-delivery v0.41 links libgomp (its RLN
+        # prover), and without it the daemon does not start (2026-11-30).
+        libgomp1 \
         procps \
         # For a binary built with -tags pcsc, which reaches a smartcard reader
         # through pcscd. The daemon never touches a card; the admin commands do,

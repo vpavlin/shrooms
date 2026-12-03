@@ -9,7 +9,7 @@ inc="${LOGOS_SDK_INCLUDE:-$(dirname "$(find /nix/store -maxdepth 4 -name logos_m
 work="$(mktemp -d)"
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
 g++ -std=c++17 -O1 -Wall -pthread -I"$inc" -o "$work/core_check" \
-    "$here/core_check.cpp" "$here/../core/src/shrooms_core_impl.cpp" "$here/../core/src/shrooms_agents.cpp"
+    "$here/core_check.cpp" "$here/../core/src/shrooms_core_impl.cpp"
 python3 -I "$here/fake_daemon.py" "$work/sock" &
 for _ in $(seq 50); do [ -S "$work/sock" ] && break; sleep 0.1; done
 SHROOMS_CONTROL_SOCKET="$work/sock" "$work/core_check"

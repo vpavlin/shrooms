@@ -1,6 +1,8 @@
 # 028. When the fleet turns on RLN
 
-**Status:** proposed; nothing to build yet, and one thing to ask
+**Status:** proposed; nothing to build yet, and one thing to ask. Amended on
+2026-11-30 by [ADR-086](086-rln-memberships-from-a-gifter-in-shrooms.md): the
+allocation it hoped for exists, and we build towards it.
 
 ## Context
 
