@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -23,6 +24,20 @@ func TestParseLocalUnscramblesTheAddress(t *testing.T) {
 	}
 	if port != 80 {
 		t.Errorf("port is %d", port)
+	}
+}
+
+func TestParseLocalReadsIPv4(t *testing.T) {
+	addr, port, ok := parseLocal("0100007F:1FA0")
+	if !ok {
+		t.Fatal("did not parse an IPv4 local address")
+	}
+	if addr != netip.MustParseAddr("127.0.0.1") || port != 8096 {
+		t.Errorf("got %v port %d", addr, port)
+	}
+	wild, _, ok := parseLocal("00000000:0016")
+	if !ok || !wild.IsUnspecified() {
+		t.Errorf("0.0.0.0 parsed as %v ok=%v", wild, ok)
 	}
 }
 
@@ -65,6 +80,50 @@ func TestOnlySocketsOnOurOwnAddressesCount(t *testing.T) {
 	}
 	if got[0].Spec() != "ssh:22" {
 		t.Errorf("spec is %q", got[0].Spec())
+	}
+}
+
+// A common program on the wildcard is named. An unnamed port there is not:
+// that is still every network this machine is on, and the name would be a guess.
+func TestCommonServicesOnTheWildcardCount(t *testing.T) {
+	mine := netip.MustParseAddr("fd3b:ffe9:f81:81a7:18bc:69b1:9bb:7e69")
+	dir := t.TempDir()
+	tcp6 := filepath.Join(dir, "tcp6")
+	tcp4 := filepath.Join(dir, "tcp")
+	// :: jellyfin, :: a forgotten port, and the same jellyfin again as a
+	// v4-mapped wildcard so the two tables do not announce it twice.
+	v6 := "  sl  local_address remote_address st\n" +
+		"   0: 00000000000000000000000000000000:1FA0 00000000000000000000000000000000:0000 0A\n" +
+		"   1: 00000000000000000000000000000000:1267 00000000000000000000000000000000:0000 0A\n" +
+		"   2: 0000000000000000FFFF000000000000:1FA0 00000000000000000000000000000000:0000 0A\n"
+	v4 := "  sl  local_address rem_address st\n" +
+		"   0: 00000000:1FA0 00000000:0000 0A\n" +
+		"   1: 00000000:231D 00000000:0000 0A\n" + // sonarr, a second common service
+		"   2: 0100007F:1F90 0100007F:0000 0A\n" // loopback 8080, not the wildcard
+	if err := os.WriteFile(tcp6, []byte(v6), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tcp4, []byte(v4), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	procTCP, procTCP6 = tcp4, tcp6
+	procUDP, procUDP6 = filepath.Join(dir, "no-udp"), filepath.Join(dir, "no-udp6")
+	t.Cleanup(func() {
+		procTCP, procUDP = "/proc/net/tcp", "/proc/net/udp"
+		procTCP6, procUDP6 = "/proc/net/tcp6", "/proc/net/udp6"
+	})
+
+	got, err := On([]netip.Addr{mine})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var specs []string
+	for _, l := range got {
+		specs = append(specs, l.Spec())
+	}
+	want := []string{"jellyfin:8096", "sonarr:8989"}
+	if strings.Join(specs, ",") != strings.Join(want, ",") {
+		t.Errorf("announced %v, wanted %v", specs, want)
 	}
 }
 
