@@ -30,9 +30,9 @@ func cmdBound(args []string) error {
 		return err
 	}
 
-	// This device's address on each mesh. Only these count: a socket on ::
-	// is reachable from every network this machine is on, and listing it as
-	// mesh-only would be false.
+	// This device's address on each mesh. Sockets on that address count, and
+	// so does a common service on the wildcard: it answers on the mesh
+	// address too. An unnamed port on :: does not.
 	type addressed struct {
 		label string
 		addr  netip.Addr
@@ -77,9 +77,9 @@ func cmdBound(args []string) error {
 	w.Flush()
 
 	if found == 0 {
-		fmt.Println("\nNothing is bound to a mesh address.")
-		fmt.Println("A service reachable only over the mesh is one bound to that address —")
-		fmt.Println("sshd on the mesh address rather than on ::, for instance.")
+		fmt.Println("\nNothing listening that this would announce.")
+		fmt.Println("A service bound to the mesh address is announced, and so is a common")
+		fmt.Println("program listening on every interface, such as Jellyfin on 8096.")
 		return nil
 	}
 	fmt.Printf("\n%d would be announced with announce_bound = \"true\".\n", found)
