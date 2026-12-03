@@ -108,7 +108,9 @@ unzip -l "$OUT" | grep -E '\.so|classes\.jar' | awk '{printf "    %-40s %8.1f MB
 # A missing dependency here is a runtime crash on a phone, a long way from here.
 for abi in arm64-v8a x86_64; do
     for lib in libgojni.so liblogosdelivery.so librln.so; do
-        unzip -l "$OUT" | grep -q "jni/$abi/$lib" || { echo "MISSING jni/$abi/$lib"; exit 1; }
+        # Not grep -q: it exits at the first match, unzip dies of SIGPIPE, and
+        # pipefail reports a library that is there as missing.
+        unzip -l "$OUT" | grep "jni/$abi/$lib" >/dev/null || { echo "MISSING jni/$abi/$lib"; exit 1; }
     done
 done
 echo "    libgojni, liblogosdelivery and librln present for arm64-v8a and x86_64"
