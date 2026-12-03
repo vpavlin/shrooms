@@ -1,0 +1,97 @@
+# 090. Blind relays found through service discovery
+
+**Status:** proposed 2026-12-03 by the owner ("if you don't have any relay
+configured, you could just discover one through the service discovery");
+nothing built. Amends [ADR-034](034-the-admin-names-the-blind-relays.md).
+
+_Numbered 090: 087 (macOS support, #75) is in an open pull request._
+
+## Context
+
+A blind relay ([docs/blind-relays.md](../blind-relays.md)) forwards WireGuard
+between a mesh's devices without being a member: it holds no network key and
+cannot read what it carries. Today a device finds one in two ways: its own
+config (`relay_blind`), or a list the mesh's admin signs (ADR-034). A mesh
+with neither has no blind relay, and two devices that can't be dialled, such
+as phones behind carrier NAT, can't reach each other.
+
+ADR-034 chose the admin over self-asserted relays because pointing a mesh at a
+relay shows that relay every member's traffic tags, timing and volume. It left
+self-assertion open "at a lower precedence than anything the admin signs".
+
+Logos has service discovery now (Logos Service Discovery, DISC-NG over a
+Kademlia DHT). Delivery nodes advertise `/logos/delivery` and Mix keys with it,
+and the RLN allocators are found with it. Asked on 2026-12-03, proteus/anoncomms
+reported:
+
+- **There's no app-facing call in liblogosdelivery** or `delivery_module`, and
+  none is planned. The API is one level down, in `libp2p_module`:
+  `discoStartAdvertising(serviceId, serviceData, advertisement)` and
+  `discoLookup(serviceId)`, returning signed peer records (peer id, sequence,
+  addresses, services). The node needs `mountKad` and `mountServiceDiscovery`.
+  An app runs a libp2p node of its own, as the RLN allocation client does.
+- **The limits:** service data is at most 33 bytes, a record at most 1 KiB.
+  Advertisements expire after 15 minutes unless renewed.
+- **Lookups are not deterministic:** two peers can see different subsets of the
+  advertisements. For a sparse service, fewer than about 30 advertisers, both
+  usually see all of them.
+- **Advertisements are signed but not vetted:** registrars slow one operator
+  down by IP similarity, but anyone with varied addresses can advertise relays,
+  and an advertisement can name any UDP address, a victim's included. There's no
+  RLN or other cost on advertising.
+- **On logos.test, discovery isn't usable yet:** its bootstrap nodes date from
+  2026-11-27, the discovery plugin becomes the preset default in
+  logos-delivery#4890, still open, and the RLN allocation client has never
+  joined there ("0 peers").
+
+## Decision
+
+- **A mesh with no blind relay of its own finds one.** The order of precedence
+  is: the device's config, then the admin's signed list (ADR-034), then
+  discovered relays. Discovery is used only when the first two give nothing.
+  `relay_blind = "none"` still turns blind relays off, and the admin's advice
+  gains a switch to forbid discovered relays in a mesh.
+- **Relays advertise themselves** under the service `/shrooms/blind-relay/1`:
+  the relay's public key as the service data (32 bytes, within the 33), its UDP
+  endpoint in the record's addresses. `shrooms-relay` has no libp2p, so a small
+  libp2p presence beside it advertises for it, which the API allows ("a
+  non-empty advertisement is published verbatim").
+- **Every member picks the same relay without talking to the others.** A device
+  ranks the relays it found by `H(mesh id ‖ relay peer id)` and tries them in
+  that order. It uses the first that passes the routability check and the MTU
+  probe, and keeps the next two as fallbacks. It keeps its relay until that
+  relay fails, not merely when a lookup ranks another first (hysteresis), so a
+  different view of the DHT doesn't move a whole mesh back and forth.
+- **Agreement doesn't depend on that, though.** A device announces the relay it
+  uses in its mesh announcements, as it announces its other endpoints today.
+  Peers reach it through the relay it named, whatever their own lookup found. A
+  pair whose views differ still connects, through the relay the receiver
+  announced.
+- **A discovered relay is untrusted until it proves itself:** the existing
+  routability challenge before any traffic, probes rate-limited and capped per
+  lookup, and `shrooms status` naming the relay as discovered, so a user can
+  see it.
+
+## Consequences
+
+- A new mesh works through carrier NAT with no setup, provided someone runs a
+  relay that advertises. We would run one or two ourselves (the vps), as we do
+  today.
+- A mesh using a discovered relay shows its metadata to whoever runs it. That
+  is the trade ADR-034 avoided. It is the last resort here, visible in status,
+  and the admin can forbid it.
+- The daemon needs a libp2p node with discovery, beside its Delivery node. Under
+  ADR-089 that is `libp2p_module` in the daemon's own Logos Core session. Before
+  that, it means linking the Nim libp2p library's `libp2p_ctx_service_disco_*`
+  functions, or running a sidecar.
+- Nothing can be relied on until logos.test's discovery works for an outside
+  client. The prototype runs against a local DHT or logos.dev.
+
+## What would change our mind
+
+- Fake relays drowning real ones, such as a DHT where most `/shrooms/blind-relay/1`
+  advertisers fail the routability check. That would need a cost on
+  advertising, or an allowlist, which brings back ADR-034.
+- No stable app-level discovery API from Logos, if the libp2p calls keep
+  changing under us (anoncomms-pm #89, the API simplification, is not
+  implemented).
