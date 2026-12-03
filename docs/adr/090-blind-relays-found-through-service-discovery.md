@@ -2,7 +2,9 @@
 
 **Status:** proposed 2026-12-03 by the owner ("if you don't have any relay
 configured, you could just discover one through the service discovery");
-nothing built. Amends [ADR-034](034-the-admin-names-the-blind-relays.md).
+accepted the same day after the retest below ("we can go ahead with this and
+try it and then I'll get some blind relays running"), to be built and measured
+with relays run by other people; nothing built yet. Amends [ADR-034](034-the-admin-names-the-blind-relays.md).
 
 _Numbered 090: 087 (macOS support, #75) is in an open pull request._
 
@@ -138,6 +140,22 @@ reported:
   its own lookup found. No mesh-wide agreement is needed, and differing DHT
   views can't strand a pair: the receiver's choice decides. This is the only
   part that travels over Delivery, and it's mesh traffic, not discovery.
+- **What one device finds, the mesh can use.** A device also announces up to
+  two other relays it found and verified, as candidates. A member without a
+  relay of its own tries those before waiting on a lookup of its own; it
+  still runs the routability check itself. With lookups that mostly fail
+  (3 in 45 from a client, above), this is what makes discovery usable: the
+  mesh needs one lucky lookup, not one per device. A phone, which runs no
+  Logos Core and so cannot look up at all, gets relays only this way.
+- **It fits the announce as it is.** Every announce carrying a credential is
+  already padded to 1024 bytes (it outgrew 512 when credentials arrived); the
+  largest we could build, a long name, four endpoints with IPv6 and a
+  bootstrap address, is 766, leaving about 250. A relay is an address and
+  port, 25–40 bytes in the JSON, so the named relay plus two candidates take
+  at most about 120. When an announce is too large, the candidates go first,
+  then the bootstrap address, then endpoints as today; the device's own
+  named relay goes last of all, because for a device nobody can dial it is
+  the only way in.
 - **The admin may choose one relay, or a few, for the whole mesh instead.**
   That is ADR-034's signed advice, unchanged, and it takes precedence over
   discovery. What's new is tooling to find candidates: `shrooms admin relay
@@ -148,6 +166,21 @@ reported:
   routability challenge before any traffic, probes rate-limited and capped per
   lookup, and `shrooms status` naming the relay as discovered, so a user can
   see it.
+- **Lookups are a background search, not a call to wait on:** retried on a
+  timer while a device needs a relay, results cached for 15 minutes (an
+  advert's own lifetime), a known relay kept while it works.
+- **Built to be run by others, and measured.** Relays are run by people
+  other than us, so the relay ships as one container image: `shrooms-relay`
+  and its advertiser beside it (a Logos Core session with `libp2p_module`),
+  which re-advertises on a timer and looks itself up as its health check,
+  because the module's `status` cannot be trusted for that yet
+  (logos-libp2p-module#134). Until a `libp2p_module` with the November
+  fixes is in the catalog, the image carries our build of 2.0.0 on
+  nim-libp2p 03f3908, and says so. Both sides report numbers: the relay
+  whether it advertises and finds itself; `shrooms status` the lookups
+  tried, the hits, the time to the first, and the relay in use with where it
+  came from (config, admin, own lookup, a peer's candidate). Those decide
+  whether this stays.
 
 ## Consequences
 
@@ -161,10 +194,16 @@ reported:
   ADR-089 that is `libp2p_module` in the daemon's own Logos Core session. Before
   that, it means linking the Nim libp2p library's `libp2p_ctx_service_disco_*`
   functions, or running a sidecar.
-- Discovery answers lookups and takes our advertisements on logos.test today.
-  Untried: how stable lookups are across devices, and over days.
+- Discovery answers lookups and takes our advertisements on logos.test today,
+  but for a service with few advertisers a lookup mostly fails (above). More
+  relays should help; how much is what the measurements are for.
+- Relay operators run our build of `libp2p_module` until a release carries
+  the fixes: one more thing to update in their image when it does.
 
 ## What would change our mind
+
+- Measurements with several relays, run by others, still showing most devices
+  without a relay for most of the time they need one.
 
 - Fake relays drowning real ones, such as a DHT where most `/shrooms/blind-relay/1`
   advertisers fail the routability check. That would need a cost on
