@@ -65,13 +65,30 @@ reported:
   registration streams; restarted, it was found again. A signed record of our
   own carrying `/udp/51821` (`createXpr`, advertised as a second service) was
   never found in 25 minutes, but with lookups this unreliable that does not
-  show it is refused. Asked of proteus/anoncomms. This is the first thing to
-  settle before building on it.
+  show it is refused. proteus/anoncomms, reading the code (2026-12-03):
+  - the tests ran on `libp2p_module` 1.1.1, whose nim-libp2p (e111fe4,
+    2026-10-06) predates the service-discovery fixes of November (stream leak
+    #3540, expired adverts #3476, ticket signatures #3462, read limit #3501),
+    and the leak fits an advertiser that works for a while and then gets only
+    resets;
+  - a lookup for a service with one advertiser walks all 16 buckets, five
+    random peers each, because it never reaches the 30 ads that end it early:
+    up to ~80 s against a module call budget of ~10 s, and in a DHT this small a
+    random sample often misses the one registrar holding the ad. So sparse
+    services are slow by design with the defaults;
+  - registrars check size, decoding and service id only, not addresses, so a
+    record with only a `/udp/` address is accepted.
+  To retest before building: a `libp2p_module` on nim-libp2p ≥ 03f3908;
+  `discoRegisterInterest` before looking up; lookups in the background with
+  retries and a 15-minute cache; `autonat` on for the advertiser (it advertises
+  only in Kad server mode); the advertiser's own self-lookup as a check; and a
+  watchdog that rebuilds a stalled advertiser and advertises again. This is the
+  first thing to settle before building on it.
 - **The record carries the advertiser's libp2p addresses (TCP), not the
-  relay's UDP endpoint.** To carry the UDP endpoint, either publish a signed
-  record of our own with a `/udp/` address (the `advertisement` argument), or
-  keep a fixed convention between the libp2p port and the relay's UDP port on
-  the same IP. The service data stays the relay's 32-byte key.
+  relay's UDP endpoint**, unless we publish a signed record of our own:
+  `createXpr` with the relay's `/udp/` address, passed as the `advertisement`.
+  Registrars don't check addresses, so that is the way. The service data stays
+  the relay's 32-byte key.
 
 ## Decision
 
