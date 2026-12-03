@@ -31,6 +31,7 @@ import (
 	"github.com/vpavlin/shrooms/internal/memstat"
 	"github.com/vpavlin/shrooms/internal/mesh"
 	"github.com/vpavlin/shrooms/internal/rendezvous"
+	"github.com/vpavlin/shrooms/internal/rln"
 	"github.com/vpavlin/shrooms/internal/state"
 	"github.com/vpavlin/shrooms/internal/topic"
 	"github.com/vpavlin/shrooms/internal/v4"
@@ -197,6 +198,17 @@ func cmdDaemon(args []string) error {
 		log.Warn("could not keep a stable rendezvous identity; peers that "+
 			"bootstrap from this node will need a fresh address after a restart",
 			"err", err)
+	}
+	// RLN proofs on our messages (ADR-086), from the helper beside the daemon.
+	// The library takes its plugin before the node exists and reads it as
+	// "RLN is on". Not fatal: a node without proofs is what every node was
+	// before, and logos.test does not check them.
+	if cfg.RLNHelper != "" {
+		if err := waku.InstallRLN(rln.NewClient(cfg.RLNHelper)); err != nil {
+			log.Warn("RLN stays off", "helper", cfg.RLNHelper, "err", err)
+		} else {
+			log.Info("RLN on: proofs from the helper", "helper", cfg.RLNHelper)
+		}
 	}
 	node, err := waku.New(nodeCfg)
 	if err != nil {
