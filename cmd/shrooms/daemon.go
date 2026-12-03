@@ -54,6 +54,10 @@ const LegacySocket = "/run/logos-vpn/logos-vpn.sock"
 // reading that journal is trying to tell apart.
 var errRestartRequested = errors.New("restart requested over the control socket")
 
+// rlnClient answers the delivery library's RLN questions, when rln_helper is
+// set; status reads what it saw.
+var rlnClient *rln.Client
+
 func cmdDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
 	cfgPath, stateDir := commonFlags(fs)
@@ -204,9 +208,11 @@ func cmdDaemon(args []string) error {
 	// "RLN is on". Not fatal: a node without proofs is what every node was
 	// before, and logos.test does not check them.
 	if cfg.RLNHelper != "" {
-		if err := waku.InstallRLN(rln.NewClient(cfg.RLNHelper)); err != nil {
+		c := rln.NewClient(cfg.RLNHelper)
+		if err := waku.InstallRLN(c); err != nil {
 			log.Warn("RLN stays off", "helper", cfg.RLNHelper, "err", err)
 		} else {
+			rlnClient = c
 			log.Info("RLN on: proofs from the helper", "helper", cfg.RLNHelper)
 		}
 	}
@@ -726,6 +732,12 @@ type statusPayload struct {
 	// unreachable while every tunnel keeps working, and without this that
 	// situation is indistinguishable from "nobody else is online".
 	Rendezvous rendezvousStatus `json:"rendezvous"`
+
+	// RLN is what the replies to the delivery library say about this node's
+	// proofs (ADR-086), present only with rln_helper set. It fails quietly
+	// otherwise: proofs stopped for hours on 2026-12-03 and the first sign was
+	// a phone that could no longer see the machine.
+	RLN *rln.Stats `json:"rln,omitempty"`
 
 	// Reflexive is what peers report observing our source address as. Several
 	// distinct values means endpoint-dependent (symmetric) NAT, which is the
@@ -1738,6 +1750,10 @@ func serveControl(ctx context.Context, log *slog.Logger, path string, instances 
 		}
 
 		h := m.Health()
+		if rlnClient != nil {
+			st := rlnClient.Stats()
+			out.RLN = &st
+		}
 		out.Rendezvous = rendezvousStatus{
 			Status:  h.Status,
 			OK:      h.OK(now),

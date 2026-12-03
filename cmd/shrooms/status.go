@@ -9,6 +9,7 @@ import (
 	"github.com/vpavlin/shrooms/internal/disco"
 	"github.com/vpavlin/shrooms/internal/hosts"
 	"github.com/vpavlin/shrooms/internal/mesh"
+	"github.com/vpavlin/shrooms/internal/rln"
 	"io"
 	"io/fs"
 	"net"
@@ -282,6 +283,7 @@ func cmdStatus(args []string) error {
 	// — the state that emptied a roster for fourteen hours while this command
 	// printed nothing but "no peers seen yet". Every condition that makes OK
 	// false also names a problem, so nothing that used to print stops.
+	printRLN(os.Stdout, st.RLN, time.Now())
 	if st.Rendezvous.Problem != "" {
 		fmt.Printf("\n!! rendezvous: %s", st.Rendezvous.Problem)
 		if st.Rendezvous.Detail != "" {
@@ -982,5 +984,33 @@ func natWords(mapping string) string {
 		return "a new port for every destination — direct only to a peer whose NAT is forgiving, otherwise the relay"
 	default:
 		return "not known yet — fewer than two peers have reported where they see this node"
+	}
+}
+
+// printRLN says how this node's RLN proofs are doing (ADR-086), when it has
+// RLN on. A failure newer than the last proof is the line that matters: the
+// node's messages are held for proofs that don't come, and peers on Edge stop
+// seeing it, which from anywhere else looks like a network problem.
+func printRLN(w io.Writer, r *rln.Stats, now time.Time) {
+	if r == nil {
+		return
+	}
+	line := "rln: " + r.State
+	if r.State == "" {
+		line = "rln: membership not read yet"
+	}
+	if r.LeafIndex != 0 || r.RateLimit != 0 {
+		line += fmt.Sprintf(" (leaf %d, rate %d)", r.LeafIndex, r.RateLimit)
+	}
+	if r.Remaining != nil {
+		line += fmt.Sprintf(", %d left this epoch", *r.Remaining)
+	}
+	if !r.LastProof.IsZero() {
+		line += fmt.Sprintf(", last proof %s ago (%d since start)", now.Sub(r.LastProof).Round(time.Second), r.Proofs)
+	}
+	fmt.Fprintln(w, "\n"+line)
+	if !r.LastFail.IsZero() && r.LastFail.After(r.LastProof) {
+		fmt.Fprintf(w, "!! rln: %s (%s ago, %d failures since start)\n", r.LastError, now.Sub(r.LastFail).Round(time.Second), r.Failures)
+		fmt.Fprintln(w, "   Messages wait for proofs; peers on Edge may stop seeing this node.")
 	}
 }
