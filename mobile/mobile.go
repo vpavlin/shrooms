@@ -29,7 +29,6 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/device"
-	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/vpavlin/shrooms/internal/cred"
 	dnssrv "github.com/vpavlin/shrooms/internal/dns"
@@ -1103,7 +1102,7 @@ func Start(tunFd int, configDir string, dnsServers string, p Protector, l Logger
 	//
 	// It takes ownership of the descriptor, which is why we hand it the dup
 	// rather than Android's copy.
-	rawTun, _, err := tun.CreateUnmonitoredTUNFromFD(dupped)
+	rawTun, err := createTUNFromFD(dupped)
 	if err != nil {
 		syscall.Close(dupped)
 		return fmt.Errorf("tun from fd %d: %w", tunFd, err)

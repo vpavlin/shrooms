@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -100,7 +99,7 @@ func TestTheGroupRenewsAndRevokesOnlyWithACard(t *testing.T) {
 // identified gives a request the peer credentials the socket would.
 func identified(method, path string, body *strings.Reader) *http.Request {
 	r := httptest.NewRequest(method, path, body)
-	return r.WithContext(context.WithValue(r.Context(), peerCredKey{}, &syscall.Ucred{Uid: 4242}))
+	return r.WithContext(context.WithValue(r.Context(), peerCredKey{}, &peerCred{Uid: 4242}))
 }
 
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }

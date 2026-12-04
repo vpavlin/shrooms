@@ -34,7 +34,7 @@ func cagedMain(args []string) error {
 		return errors.New(cagedUsage)
 	}
 	fs := flag.NewFlagSet("caged", flag.ContinueOnError)
-	sock := fs.String("socket", "/run/shrooms/shrooms.sock", "the shrooms daemon's control socket")
+	sock := fs.String("socket", agent.DefaultDaemonSocket, "the shrooms daemon's control socket")
 	if err := fs.Parse(flagsFirst(args[1:])); err != nil {
 		return err
 	}

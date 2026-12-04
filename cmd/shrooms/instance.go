@@ -151,6 +151,11 @@ func startInstance(ctx context.Context, log *slog.Logger, cfg state.Config, st *
 		return nil, fmt.Errorf("mesh %q: tun: %w (need CAP_NET_ADMIN)", m.Label, err)
 	}
 	in.tunName, _ = tunDev.Name()
+	if in.tunName == "" {
+		// The kernel did not name it. Callers treat tunName as the interface
+		// that exists, so the configured name is that answer, in one place.
+		in.tunName = iface
+	}
 	translated := v4.NewDevice(tunDev, in.aliases, wg.DefaultMTU-40-20)
 	// Only what is addressed to this device reaches the kernel: WireGuard
 	// checks a packet's source, not where it is going (F-26).
@@ -372,6 +377,9 @@ func localUnderlay(instances []*instance) string {
 	for _, in := range instances {
 		if in.iface != "" {
 			ours[in.iface] = true
+		}
+		if in.tunName != "" {
+			ours[in.tunName] = true
 		}
 	}
 	ifaces, err := net.Interfaces()

@@ -211,7 +211,7 @@ func TestACagedSessionRunsInItsOwnContainer(t *testing.T) {
 func TestAFirstCageBuildsTheWorkbench(t *testing.T) {
 	podman, log := fakePodman(t, true)
 	m := newTestManager(t, t.TempDir())
-	m.Cages = &Cages{Podman: podman, Image: WorkbenchImage}
+	m.Cages = &Cages{Podman: podman, Image: WorkbenchImage, Nft: "nft"}
 	if _, err := m.CreateCaged("box", t.TempDir(), "claude", &Cage{}); err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +378,7 @@ func TestASessionMovesIntoACageAndOut(t *testing.T) {
 	podman, log := fakePodman(t, false)
 	state := t.TempDir()
 	m := newTestManager(t, state)
-	m.Cages = &Cages{Podman: podman, Image: WorkbenchImage}
+	m.Cages = &Cages{Podman: podman, Image: WorkbenchImage, Nft: "nft"}
 	if _, err := m.Create("review", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}

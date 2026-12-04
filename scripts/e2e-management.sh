@@ -19,7 +19,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 BIN=$ROOT/bin/shrooms
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || { echo "mktemp -d failed" >&2; exit 1; }
+[ -n "$WORK" ] && [ -d "$WORK" ] || { echo "invalid WORK dir: '$WORK'" >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 
 PASS=0; FAIL=0; FAILED=()
