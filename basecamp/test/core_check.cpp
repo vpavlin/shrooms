@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <cstdio>
 #include <string>
 #include <thread>

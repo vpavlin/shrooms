@@ -182,7 +182,7 @@ func NewCages(image string) *Cages {
 	if image == "" {
 		image = WorkbenchImage
 	}
-	c := &Cages{Podman: p, Image: image, Memory: "4g", CPUs: "2", Pids: 2048, Socket: "/run/shrooms/shrooms.sock"}
+	c := &Cages{Podman: p, Image: image, Memory: "4g", CPUs: "2", Pids: 2048, Socket: DefaultDaemonSocket}
 	// Under systemd (INVOCATION_ID is set for a unit's processes): a scope of
 	// their own for the cages, see startCage.
 	if os.Getenv("INVOCATION_ID") != "" {

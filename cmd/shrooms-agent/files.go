@@ -90,7 +90,7 @@ func filesMain(args []string) error {
 		return errors.New(filesUsage)
 	}
 	fs := flag.NewFlagSet("files", flag.ContinueOnError)
-	sock := fs.String("socket", "/run/shrooms/shrooms.sock", "the shrooms daemon's control socket")
+	sock := fs.String("socket", agent.DefaultDaemonSocket, "the shrooms daemon's control socket")
 	if err := fs.Parse(flagsFirst(args[1:])); err != nil {
 		return err
 	}
@@ -174,7 +174,7 @@ func orNone(s string) string {
 // session's outbox, packed by this machine's agent and sent as the session.
 func outboxMain(args []string) error {
 	fs := flag.NewFlagSet("outbox", flag.ContinueOnError)
-	sock := fs.String("socket", "/run/shrooms/shrooms.sock", "the shrooms daemon's control socket")
+	sock := fs.String("socket", agent.DefaultDaemonSocket, "the shrooms daemon's control socket")
 	only := fs.String("only", "", "send only this folder of the outbox")
 	if len(args) < 1 || args[0] != "send" {
 		return errors.New(filesUsage)
