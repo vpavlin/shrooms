@@ -10,9 +10,11 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -103,8 +105,9 @@ func runWaiting(ctx context.Context, log *slog.Logger, cfgPath, stateDir, sock s
 			Key     string `json:"key"`
 			Name    string `json:"name"`
 			Port    uint16 `json:"port"`
-			Relay   bool   `json:"relay"`
+			Relay   *bool  `json:"relay"`
 			Mesh    string `json:"mesh"`
+			Label   string `json:"label"`
 			WaitS   int    `json:"wait_s"`
 			Advert  string `json:"advertise"`
 			Verbose bool   `json:"-"`
@@ -113,17 +116,16 @@ func runWaiting(ctx context.Context, log *slog.Logger, cfgPath, stateDir, sock s
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if in.Mesh == "" {
+			in.Mesh = in.Label
+		}
 		if firstJoinNeedsRoot(in.Token, in.Key) && !callerIsRoot(r) {
 			http.Error(w, "joining with a network key needs root; with an invite, the socket "+
 				"group may join", http.StatusForbidden)
 			return
 		}
-		if in.Name == "" {
-			in.Name = state.DefaultConfig().Name
-		}
-		if in.Port == 0 {
-			in.Port = 51820
-		}
+		// No defaults for Name and Port here: empty and zero tell joinHere
+		// nothing was asked for, so the prepared config's answer stands.
 
 		wait := time.Duration(in.WaitS) * time.Second
 		if wait <= 0 || wait > 15*time.Minute {
@@ -237,21 +239,77 @@ type joinResult struct {
 // joinHere writes the config for the mesh this device has been invited to, or
 // told the key of.
 func joinHere(ctx context.Context, log *slog.Logger, tr invite.Transport, cfgPath string, st *state.State, stateDir,
-	token, key, name, label string, port uint16, advertise string, relay bool) (*joinResult, error) {
+	token, key, name, label string, port uint16, advertise string, relay *bool) (*joinResult, error) {
 
-	// Meshes(), not NetworkKey: a first mesh is written in the named form
-	// now, so a device already on one has no top-level key at all, and this
-	// would have let a second join overwrite it.
-	if _, err := os.Stat(cfgPath); err == nil {
-		if cfg, err := state.LoadConfig(cfgPath); err == nil && len(cfg.Meshes()) > 0 {
-			return nil, errors.New("this daemon already has a mesh")
-		}
-	}
 	// Refused before anything is exchanged, where it costs nothing.
 	if label != "" {
 		if err := checkNewMeshLabel(label); err != nil {
 			return nil, err
 		}
+	}
+	// What `prepare` wrote, and whatever was added to it since, is what the
+	// joined config grows from. It used to grow from a blank default, so a
+	// join kept the mesh and dropped the rest: entry_nodes, delivery_port,
+	// name_servers, and the name, port and relay prepare had been given
+	// (an Orange Pi pointed at a LAN hub lost the hub this way, 2026-12-03).
+	//
+	// One load through joinBase covers both the "already has a mesh" guard
+	// and the base config — including the legacy-path fallback in
+	// state.ConfigPath, which a raw os.Stat(cfgPath) used to miss.
+	base, err := joinBase(cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	// Meshes(), not NetworkKey: a first mesh is written in the named form
+	// now, so a device already on one has no top-level key at all, and this
+	// would have let a second join overwrite it.
+	if len(base.Meshes()) > 0 {
+		return nil, errors.New("this daemon already has a mesh")
+	}
+
+	// Empty and zero mean nothing was asked for at join, so prepare's answer
+	// stands. Relay is a pointer for the same reason: nil keeps prepare's
+	// setting, while an explicit false (--relay=false) turns it off.
+	oldPort := base.ListenPort
+	if name == "" {
+		name = base.Name
+	}
+	if port == 0 {
+		port = base.ListenPort
+	}
+	relayOn := base.Relay
+	if relay != nil {
+		relayOn = *relay
+	}
+	adv := base.Advertise
+	if advertise != "" {
+		adv = []string{advertise}
+	} else if port != oldPort && len(base.Advertise) > 0 {
+		// Carrying the new listen port into a prepared advertise that used the
+		// old one prevents peers from dialling the stale port. Entries using a
+		// different port (e.g. NAT port-forwarding) are left alone.
+		adv = retargetAdvertise(base.Advertise, oldPort, port)
+	}
+
+	// Validate the would-be config before spending the invite: a file that
+	// parses with an invalid value (empty name, bad mode, bad name_servers,
+	// etc.) would otherwise fail after invite.Redeem has used up the one-time
+	// token.
+	probe := base
+	probe.Name = name
+	probe.ListenPort = port
+	probe.Advertise = adv
+	var dummyKey identity.NetworkKey
+	dummyKey[0] = 1
+	probeLabel := label
+	if probeLabel == "" {
+		probeLabel = "mesh"
+	}
+	probe = probe.WithFirstMesh(probeLabel, state.Mesh{
+		NetworkKey: dummyKey.String(), Relay: relayOn,
+	})
+	if err := probe.Validate(); err != nil {
+		return nil, err
 	}
 	suggested := ""
 
@@ -259,7 +317,6 @@ func joinHere(ctx context.Context, log *slog.Logger, tr invite.Transport, cfgPat
 		nk        identity.NetworkKey
 		adminKeys []string
 		credRaw   []byte
-		err       error
 	)
 
 	switch {
@@ -287,13 +344,13 @@ func joinHere(ctx context.Context, log *slog.Logger, tr invite.Transport, cfgPat
 		// only the unlabelled top-level shape could hold the base keys; every
 		// first mesh is named now, and InheritsIdentity says which one holds
 		// them.
-		base := &invite.Request{
+		req := &invite.Request{
 			DevicePub: st.Identity.DevicePub,
 			WGPub:     st.Identity.WGPub[:],
 			SealPub:   st.Identity.SealPub[:],
 			Name:      name,
 		}
-		resp, err := invite.Redeem(ctx, tr, secret, base)
+		resp, err := invite.Redeem(ctx, tr, secret, req)
 		if err != nil {
 			return nil, fmt.Errorf("no answer — is `shrooms invite` still running there? (%w)", err)
 		}
@@ -322,16 +379,14 @@ func joinHere(ctx context.Context, log *slog.Logger, tr invite.Transport, cfgPat
 	meshName, from := state.ChooseMeshLabel(label, suggested, state.NetworkID(nk), nil)
 	log.Info("naming the mesh", "mesh", meshName, "from", from)
 
-	cfg := state.DefaultConfig()
+	cfg := base
 	cfg.Name = name
 	cfg.ListenPort = port
-	if advertise != "" {
-		cfg.Advertise = []string{advertise}
-	}
+	cfg.Advertise = adv
 	// Named, with the base identity: every first mesh is written this way
 	// now (docs/one-kind-of-mesh.md). The admin keys go on the mesh entry.
 	cfg = cfg.WithFirstMesh(meshName, state.Mesh{
-		NetworkKey: nk.String(), Relay: relay, AdminKeys: adminKeys,
+		NetworkKey: nk.String(), Relay: relayOn, AdminKeys: adminKeys,
 	})
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -415,6 +470,43 @@ func reexec(log *slog.Logger) error {
 	}
 	log.Info("restarting into the mesh")
 	return syscall.Exec(exe, os.Args, os.Environ())
+}
+
+// loadConfigUnvalidated is a var so tests can exercise the legacy-path
+// fallback without touching /etc/logos-vpn.
+var loadConfigUnvalidated = state.LoadConfigUnvalidated
+
+// joinBase is the config a first join builds on: what is on disk, or
+// the defaults when nothing is. A file that is there but does not parse is an
+// error rather than a reason to start blank, which is the loss this replaced.
+// parseConfig starts from DefaultConfig(), so an explicit empty name or zero
+// listen_port is left intact for Validate() to reject before the exchange.
+func joinBase(cfgPath string) (state.Config, error) {
+	cfg, err := loadConfigUnvalidated(cfgPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return state.DefaultConfig(), nil
+	}
+	if err != nil {
+		return state.Config{}, fmt.Errorf("the config here does not load, so joining would lose it: %w", err)
+	}
+	return cfg, nil
+}
+
+// retargetAdvertise updates advertised endpoints whose port matched oldPort to
+// use newPort. Endpoints with a different port (or without one) are kept as-is.
+func retargetAdvertise(advertise []string, oldPort, newPort uint16) []string {
+	oldStr := strconv.Itoa(int(oldPort))
+	newStr := strconv.Itoa(int(newPort))
+	out := make([]string, len(advertise))
+	for i, ep := range advertise {
+		host, p, err := net.SplitHostPort(ep)
+		if err == nil && p == oldStr {
+			out[i] = net.JoinHostPort(host, newStr)
+		} else {
+			out[i] = ep
+		}
+	}
+	return out
 }
 
 // waitingFleet is which rendezvous network to sit on while waiting.
