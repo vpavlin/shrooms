@@ -376,11 +376,18 @@ basecamp-core-lgx:
 	nix build ./basecamp/core#lgx-portable --print-build-logs --out-link result-core
 	@find -L result-core -name '*.lgx' -exec ls -lL {} \;
 
-## Publish both Basecamp packages, everywhere, every time.
+## Publish the Basecamp packages, everywhere, every time.
 ##
-## Both packages: the view and the core it depends on. Publishing the view
-## alone leaves Basecamp running a new interface against an old plugin, which
-## fails as buttons that do nothing rather than as an error anybody can read.
+## Four packages: the Shrooms view, shrooms_core, the Shrooms Agents view and
+## shrooms_agents_core. Publishing a view alone leaves Basecamp running a new
+## interface against an old plugin, which fails as buttons that do nothing
+## rather than as an error anybody can read.
+##
+## The bytes come from .github/workflows/basecamp-packages.yml, which builds
+## linux-amd64, linux-arm64 and darwin-arm64 and merges them. Building here
+## would publish only this machine's architecture, which is how a Mac Basecamp
+## ended up unable to install the package. The commit has to be pushed first:
+## CI builds the remote, not the working tree.
 ##
 ## Both places: the GitHub release anybody can fetch, and the self-hosted
 ## repository Basecamp on this network installs from. The second half goes
@@ -392,27 +399,8 @@ basecamp-core-lgx:
 ## Named the way the other modules on apps.vpavlin.xyz are — <name>-v<version>
 ## for the tag, <name>-<version>.lgx for the asset — so adding these to that
 ## repository's index later is a URL and nothing else.
-basecamp-publish: basecamp-lgx basecamp-core-lgx
-	@set -e; \
-	for lgx in $$(readlink -f result/*.lgx) $$(readlink -f result-core/*.lgx); do \
-	  name=$$(tar xzOf "$$lgx" manifest.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])'); \
-	  ver=$$(tar xzOf "$$lgx" manifest.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])'); \
-	  tag=$$name-v$$ver; \
-	  tmp=$$(mktemp -d); \
-	  cp "$$lgx" "$$tmp/$$name-$$ver.lgx"; \
-	  cp "$$lgx" "$$tmp/$$name.lgx"; \
-	  echo "==> publishing $$tag"; \
-	  gh release view "$$tag" >/dev/null 2>&1 \
-	    && gh release upload "$$tag" "$$tmp"/*.lgx --clobber \
-	    || gh release create "$$tag" "$$tmp"/*.lgx \
-	         --title "$$name $$ver" \
-	         --notes "A Basecamp package for shrooms. Install through Basecamp; the view and the core module are versioned separately and the view needs the core." ; \
-	  rm -rf "$$tmp"; \
-	  echo "    https://github.com/vpavlin/shrooms/releases/download/$$tag/$$name-$$ver.lgx"; \
-	done
-	@# Both packages in one call, and through the repository host's own
-	@# publisher rather than an index written here. See scripts/publish-lan.sh.
-	@./scripts/publish-lan.sh $$(readlink -f result/*.lgx) $$(readlink -f result-core/*.lgx)
+basecamp-publish:
+	./scripts/basecamp-publish.sh
 
 ## Build the .aar for the Android app. Container-based: gomobile needs a JDK
 ## and Go >= 1.25, which the core deliberately does not.
