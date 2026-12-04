@@ -24,19 +24,49 @@
 namespace {
 
 // Where the daemon listens, and where it listened before the project was
-// renamed. Both are tried, for the same reason the daemon itself honours the
+// renamed. Each is tried, for the same reason the daemon itself honours the
 // old paths: a node is migrated when its owner gets to it, not when a module
 // is installed.
 //
+// Linux listens on /run, and /var/run is the same directory there. Trying both
+// waits out two timeouts on one socket, so /var/run is used only when /run
+// does not exist, which is macOS. The list is chosen once: status() polls,
+// and a stat on every call is a filesystem lookup on the UI thread.
+//
 // SHROOMS_CONTROL_SOCKET names another, for a daemon started with its own
-// --socket and for the tests, which run a stand-in daemon.
-const char* defaultSocket()
+// --socket and for the tests. When it is set it is the only path tried, so a
+// test never falls through onto a real daemon.
+struct SocketList {
+    const char* paths[2] = {};
+    int n = 0;
+    const char* const* begin() const { return paths; }
+    const char* const* end() const { return paths + n; }
+};
+
+const SocketList& controlSockets()
 {
-    const char* e = std::getenv("SHROOMS_CONTROL_SOCKET");
-    return (e && *e) ? e : "/run/shrooms/shrooms.sock";
+    static const SocketList list = [] {
+        SocketList out;
+        const char* env = std::getenv("SHROOMS_CONTROL_SOCKET");
+        if (env && *env) {
+            out.paths[0] = env;
+            out.n = 1;
+            return out;
+        }
+        struct stat st;
+        const bool haveRun = ::stat("/run", &st) == 0 && S_ISDIR(st.st_mode);
+        if (haveRun) {
+            out.paths[0] = "/run/shrooms/shrooms.sock";
+            out.paths[1] = "/run/logos-vpn/logos-vpn.sock";
+        } else {
+            out.paths[0] = "/var/run/shrooms/shrooms.sock";
+            out.paths[1] = "/var/run/logos-vpn/logos-vpn.sock";
+        }
+        out.n = 2;
+        return out;
+    }();
+    return list;
 }
-const char* kSocket = defaultSocket();
-const char* kLegacySocket = "/run/logos-vpn/logos-vpn.sock";
 
 // A status document is a few kilobytes. This bound is generous and exists so a
 // misbehaving peer cannot make us read without limit.
@@ -107,7 +137,7 @@ std::string errorJson(const std::string& what, const std::string& detail)
  * Why a request did not produce a body.
  *
  * A bool would do for reading, and did. Writing needs the distinction: the
- * daemon may live on either of two socket paths, and falling back from one to
+ * daemon may live on another socket path, and falling back from one to
  * the other is only safe when the first was never reached. If the daemon
  * answered at all — even with a 500 — it may have already applied the change,
  * and retrying the same POST elsewhere would be a second write, not a retry.
@@ -312,7 +342,7 @@ std::string writeResult(RequestOutcome outcome, const std::string& body,
 }
 
 /**
- * A JSON POST to whichever of the two socket paths the daemon is on.
+ * A JSON POST to whichever socket path the daemon is on.
  *
  * The legacy path is only tried when the first was not reached at all, which is
  * the distinction RequestOutcome exists to draw. A daemon that answered has
@@ -324,7 +354,7 @@ std::string postToDaemon(const std::string& target, const std::string& requestBo
     std::string body, err, firstErr;
     RequestOutcome outcome = RequestOutcome::Unreachable;
 
-    for (const char* path : {kSocket, kLegacySocket}) {
+    for (const char* path : controlSockets()) {
         outcome = httpPostUnix(path, target, requestBody.empty() ? "" : "application/json",
                                requestBody, body, err);
         if (outcome != RequestOutcome::Unreachable) {
@@ -504,7 +534,7 @@ std::string ShroomsCoreImpl::status()
     // Unlike the writes, this retries whatever went wrong on the first path.
     // Reading twice costs nothing, and a daemon that answered badly on one
     // socket is no reason not to ask the other.
-    for (const char* path : {kSocket, kLegacySocket}) {
+    for (const char* path : controlSockets()) {
         if (httpGetUnix(path, "/status", body, err) == RequestOutcome::Ok) {
             return body;
         }
@@ -526,7 +556,7 @@ std::string ShroomsCoreImpl::hostsSuffixFrom(const std::string& socketPath)
 std::string ShroomsCoreImpl::hostsSuffix()
 {
     std::string body, err, firstErr;
-    for (const char* path : {kSocket, kLegacySocket}) {
+    for (const char* path : controlSockets()) {
         if (httpGetUnix(path, "/config/hosts-suffix", body, err) == RequestOutcome::Ok) {
             return body;
         }
@@ -560,7 +590,7 @@ std::string ShroomsCoreImpl::servicesFrom(const std::string& socketPath)
 std::string ShroomsCoreImpl::services()
 {
     std::string body, err, firstErr;
-    for (const char* path : {kSocket, kLegacySocket}) {
+    for (const char* path : controlSockets()) {
         if (httpGetUnix(path, "/config/services", body, err) == RequestOutcome::Ok) {
             return body;
         }
@@ -762,7 +792,7 @@ std::string ShroomsCoreImpl::logs(const std::string& sinceMs)
 {
     std::string body, err, firstErr;
     const std::string path = logsPath(sinceMs);
-    for (const char* sock : {kSocket, kLegacySocket}) {
+    for (const char* sock : controlSockets()) {
         if (httpGetUnix(sock, path, body, err) == RequestOutcome::Ok) {
             return body;
         }
@@ -820,7 +850,7 @@ std::string labelQuery(const std::string& label)
 std::string getFromDaemon(const std::string& target, const std::string& what)
 {
     std::string body, err, firstErr;
-    for (const char* path : {kSocket, kLegacySocket}) {
+    for (const char* path : controlSockets()) {
         if (httpGetUnix(path, target, body, err) == RequestOutcome::Ok) {
             return body;
         }
@@ -928,7 +958,7 @@ std::string startLong(const std::string& name, const std::string& target, const 
         // Not retried on the legacy path once anything answered: a daemon that
         // heard the request may have acted, and joining twice spends the
         // invite.
-        for (const char* path : {kSocket, kLegacySocket}) {
+        for (const char* path : controlSockets()) {
             outcome = httpRequestUnix(path, "POST", target, "application/json", body, out, err, timeoutS);
             if (outcome != RequestOutcome::Unreachable) break;
             if (firstErr.empty()) firstErr = err;

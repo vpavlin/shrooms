@@ -1,0 +1,128 @@
+name: basecamp-packages
+
+# The release package for the Basecamp modules: one .lgx per module, carrying
+# linux-amd64, linux-arm64 and darwin-arm64.
+#
+# `make basecamp-publish` used to build on the machine that ran it, so a
+# release only contained that machine's architecture and Basecamp on a Mac
+# refused it. This builds each portable package where that architecture
+# exists and merges them. It does not publish. Publishing stays with
+# `make basecamp-publish`, which downloads the basecamp-packages artifact.
+#
+# Not on every push. The Qt builds are long, and ci.yml already packages the
+# linux view on every push. This runs when a pull request changes the modules,
+# and when a release dispatches it.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "basecamp/**"
+      - "basecamp-agents/**"
+      - ".github/workflows/basecamp-packages.yml"
+      - "scripts/lgx-check.sh"
+      - "scripts/lgx-merge-platforms.sh"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.variant }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # linux-amd64 is the merge base. Its bytes have to survive the merge
+          # unchanged, which is what machines already on that variant installed.
+          - runner: ubuntu-latest
+            variant: linux-amd64
+          # Dropping this would publish a package with no linux-arm64 variant,
+          # and the arm64 tablet that already runs Basecamp would lose it.
+          - runner: ubuntu-24.04-arm
+            variant: linux-arm64
+          # macos-14 is Apple Silicon. Basecamp ships no Intel Mac build, so
+          # there is no darwin-amd64 job.
+          - runner: macos-14
+            variant: darwin-arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned by commit, same as ci.yml. These run in the job that builds the
+      # published .lgx, so whoever can move that branch can run code in it.
+      - uses: DeterminateSystems/nix-installer-action@33c9ab3ef95cd57c164d9d6eb1f9a46338538d41 # v22
+      - uses: DeterminateSystems/magic-nix-cache-action@55718cd9ebf1737a061487d5ada21abf31e99a98 # v14
+
+      # lgx-portable, not lgx: the plain one can reference paths in the nix
+      # store of the machine that built it.
+      - name: Build the four portable packages
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          build() {
+            flake="$1"
+            name="$2"
+            nix build "$flake#lgx-portable" --print-build-logs --out-link "result-$name"
+            lgx=$(find -L "result-$name" -name '*.lgx' | head -1)
+            [ -n "$lgx" ] || { echo "no .lgx from $flake"; exit 1; }
+            ./scripts/lgx-check.sh variants "$lgx" "${{ matrix.variant }}"
+            cp "$lgx" "out/${name}.lgx"
+          }
+          build ./basecamp shrooms
+          build ./basecamp/core shrooms_core
+          build ./basecamp-agents shrooms_agents
+          build ./basecamp-agents/core shrooms_agents_core
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lgx-${{ matrix.variant }}
+          path: out/*.lgx
+
+  merge:
+    name: merge
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: DeterminateSystems/nix-installer-action@33c9ab3ef95cd57c164d9d6eb1f9a46338538d41 # v22
+
+      # The merge tool, pinned by commit like the actions above.
+      - name: Install lgx
+        run: nix build github:logos-co/logos-package/4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c -o lgxtool
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lgx-*
+          path: parts
+
+      - name: Merge the three architectures
+        env:
+          LGX: ${{ github.workspace }}/lgxtool/bin/lgx
+        run: |
+          set -euo pipefail
+          mkdir -p merged
+          find_lgx() {
+            find parts -path "*/lgx-$1/*" -name "$2.lgx" | head -1
+          }
+          for name in shrooms shrooms_core shrooms_agents shrooms_agents_core; do
+            base=$(find_lgx linux-amd64 "$name")
+            arm=$(find_lgx linux-arm64 "$name")
+            mac=$(find_lgx darwin-arm64 "$name")
+            [ -n "$base" ] && [ -n "$arm" ] && [ -n "$mac" ] \
+              || { echo "missing a variant of $name"; find parts -type f; exit 1; }
+            ./scripts/lgx-merge-platforms.sh -o "merged/${name}.lgx" "$base" "$arm" "$mac"
+            ./scripts/lgx-check.sh variants "merged/${name}.lgx"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: basecamp-packages
+          path: merged/*.lgx
