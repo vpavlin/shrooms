@@ -164,7 +164,7 @@ func TestTheWaitingDaemonNamesTheFirstMesh(t *testing.T) {
 			defer cancel()
 
 			res, err := joinHere(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), i,
-				cfgPath, st, stateDir, i.s.String(), "", "x6", tc.asked, 51820, "", false)
+				cfgPath, st, stateDir, i.s.String(), "", "x6", tc.asked, 51820, "", nil)
 			if err != nil {
 				t.Fatalf("join: %v", err)
 			}
@@ -191,7 +191,7 @@ func TestDefaultIsRefusedBeforeTheExchange(t *testing.T) {
 	i := newInviter(t, "office")
 	_, err := joinHere(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)), i,
 		filepath.Join(dir, "config.toml"), st, filepath.Join(dir, "state"),
-		i.s.String(), "", "x6", "default", 51820, "", false)
+		i.s.String(), "", "x6", "default", 51820, "", nil)
 	if err == nil || !strings.Contains(err.Error(), "not a mesh name") {
 		t.Fatalf("got %v, want a refusal of the name", err)
 	}
