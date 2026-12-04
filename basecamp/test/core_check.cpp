@@ -61,7 +61,7 @@ int main()
         r = core.joinProgress();
     }
     CHECK(has(r, "\"done\":true") && has(r, "\"path\": \"/join\"")
-          && has(r, R"(\"token\":\"tok\",\"name\":\"laptop\",\"label\":\"home\")"), "%s", r.c_str());
+          && has(r, R"(\"token\":\"tok\",\"name\":\"laptop\",\"mesh\":\"home\")"), "%s", r.c_str());
     // Past the two seconds everything else gives up after.
     took = std::chrono::steady_clock::now() - t0;
     CHECK(took > std::chrono::milliseconds(2900), "the join did not wait for the far side");

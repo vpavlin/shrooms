@@ -669,21 +669,34 @@ std::string ShroomsCoreImpl::setMeshEnabled(const std::string& label, bool enabl
                             ",\"enabled\":" + (enabled ? "true" : "false") + "}");
 }
 
+static std::string joinBody(const std::string& token, const std::string& name,
+                            const std::string& label)
+{
+    // Omit name when empty so a waiting daemon keeps what `prepare` wrote
+    // (ADR-091), and send "mesh" so both waiting and running /join handlers
+    // honour the requested mesh name.
+    std::string body = "{\"token\":" + jsonString(token);
+    if (!name.empty()) {
+        body += ",\"name\":" + jsonString(name);
+    }
+    if (!label.empty()) {
+        body += ",\"mesh\":" + jsonString(label);
+    }
+    body += "}";
+    return body;
+}
+
 std::string ShroomsCoreImpl::joinWithInviteOn(const std::string& socketPath,
                                               const std::string& token, const std::string& name,
                                               const std::string& label)
 {
-    return postToSocket(socketPath, "/join",
-                        "{\"token\":" + jsonString(token) + ",\"name\":" + jsonString(name) +
-                            ",\"label\":" + jsonString(label) + "}");
+    return postToSocket(socketPath, "/join", joinBody(token, name, label));
 }
 
 std::string ShroomsCoreImpl::joinWithInvite(const std::string& token, const std::string& name,
                                             const std::string& label)
 {
-    return postToDaemon("/join",
-                        "{\"token\":" + jsonString(token) + ",\"name\":" + jsonString(name) +
-                            ",\"label\":" + jsonString(label) + "}");
+    return postToDaemon("/join", joinBody(token, name, label));
 }
 
 std::string ShroomsCoreImpl::leaveMeshOn(const std::string& socketPath, const std::string& label)
@@ -973,10 +986,7 @@ void forgetLong(const std::string& name)
 std::string ShroomsCoreImpl::joinWithInviteStart(const std::string& token, const std::string& name,
                                                  const std::string& label)
 {
-    return startLong("join", "/join",
-                     "{\"token\":" + jsonString(token) + ",\"name\":" + jsonString(name) +
-                         ",\"label\":" + jsonString(label) + "}",
-                     kJoinTimeoutS, true);
+    return startLong("join", "/join", joinBody(token, name, label), kJoinTimeoutS, true);
 }
 
 std::string ShroomsCoreImpl::joinProgress()
