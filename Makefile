@@ -14,7 +14,14 @@ LD_DIR ?= docker/build/lib
 LD_LIB ?= $(LD_DIR)
 LD_INC ?= $(LD_DIR)
 
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+SHLIB_EXT    := dylib
+BASECAMP_LIB ?= $(HOME)/Library/Application Support/Logos/LogosBasecamp/modules/delivery_module
+else
+SHLIB_EXT    := so
 BASECAMP_LIB ?= $(HOME)/.local/share/Logos/LogosBasecamp/modules/delivery_module
+endif
 
 # Absolute paths: cgo runs the compiler in each package's directory, so a
 # relative -I or -L resolves relative to internal/waku rather than the repo root.
@@ -47,9 +54,14 @@ deps:
 	docker build -f docker/build-lib.Dockerfile --target lib \
 		$(if $(GITHUB_TOKEN),--secret id=github_token$(comma)env=GITHUB_TOKEN) -o $(LD_DIR) .
 
-## Reuse the library Logos Basecamp installed. Copies every shipped .so:
-## liblogosdelivery dlopens libpq at runtime and that failure is fatal.
+## Reuse the library Logos Basecamp installed.
+## Linux: copies every shipped .so (liblogosdelivery dlopens libpq at runtime).
+## macOS: copies Basecamp's .dylibs, fetches the pinned headers, and compiles a
+## native libtinycbor.a (scripts/deps-macos.sh).
 deps-basecamp:
+ifeq ($(UNAME_S),Darwin)
+	@LD_DIR="$(LD_DIR)" BASECAMP_LIB="$(BASECAMP_LIB)" ./scripts/deps-macos.sh
+else
 	@test -f "$(BASECAMP_LIB)/liblogosdelivery.so" \
 		|| { echo "no liblogosdelivery.so in $(BASECAMP_LIB) — set BASECAMP_LIB"; exit 1; }
 	@mkdir -p $(LD_DIR)
@@ -58,12 +70,13 @@ deps-basecamp:
 	@test -f "$(LD_DIR)/liblogosdelivery.h" \
 		|| echo "note: no liblogosdelivery.h staged — set HDR=/path/to/liblogosdelivery.h"
 	@echo "staged $$(ls $(LD_DIR) | wc -l) files in $(LD_DIR)"
+endif
 
 check-lib:
 	@test -f "$(LD_INC)/liblogosdelivery.h" \
-		|| { echo "missing $(LD_INC)/liblogosdelivery.h — run 'make deps-release'"; exit 1; }
-	@test -f "$(LD_LIB)/liblogosdelivery.so" \
-		|| { echo "missing $(LD_LIB)/liblogosdelivery.so — run 'make deps-release'"; exit 1; }
+		|| { echo "missing $(LD_INC)/liblogosdelivery.h — run 'make $(if $(filter Darwin,$(UNAME_S)),deps-basecamp,deps-release)'"; exit 1; }
+	@test -f "$(LD_LIB)/liblogosdelivery.$(SHLIB_EXT)" \
+		|| { echo "missing $(LD_LIB)/liblogosdelivery.$(SHLIB_EXT) — run 'make $(if $(filter Darwin,$(UNAME_S)),deps-basecamp,deps-release)'"; exit 1; }
 
 ## --- binaries ---
 
@@ -160,12 +173,38 @@ deps-release:
 PREFIX  ?= /usr/local
 LIBDIR  ?= $(PREFIX)/lib/shrooms
 
-## Install the binary, its libraries and the systemd unit.
+## Install the binary, its libraries and the service definition (systemd on
+## Linux, launchd on macOS).
 ##
 ## The binary is relinked with an rpath pointing at the installed library
 ## directory, so it does not depend on this checkout still existing.
 install: check-lib
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(PREFIX)/bin
+ifeq ($(UNAME_S),Darwin)
+	install -m 0755 $(LD_LIB)/*.dylib $(DESTDIR)$(LIBDIR)/
+	CGO_LDFLAGS="-L$(abspath $(LD_LIB)) -llogosdelivery -Wl,-rpath,$(LIBDIR)" \
+		$(GO) build -trimpath $(GOTAGS) -ldflags "-X main.version=$(VERSION)" \
+		-o $(DESTDIR)$(PREFIX)/bin/shrooms ./cmd/shrooms
+	$(GO) build -trimpath -o $(DESTDIR)$(PREFIX)/bin/shrooms-agent ./cmd/shrooms-agent
+	install -d $(DESTDIR)/Library/LaunchDaemons
+	sed -e 's#/usr/local/#$(PREFIX)/#g' packaging/xyz.vpavlin.shrooms.plist \
+		> $(DESTDIR)/Library/LaunchDaemons/xyz.vpavlin.shrooms.plist
+	chmod 0644 $(DESTDIR)/Library/LaunchDaemons/xyz.vpavlin.shrooms.plist
+	@echo
+	@echo "installed:"
+	@echo "  $(PREFIX)/bin/shrooms"
+	@echo "  $(PREFIX)/bin/shrooms-agent"
+	@echo "  $(LIBDIR)/"
+	@echo "  /Library/LaunchDaemons/xyz.vpavlin.shrooms.plist"
+	@echo
+	@echo "next:"
+	@echo "  sudo shrooms init --mesh home --name $$(scutil --get LocalHostName 2>/dev/null || hostname -s)   # or: sudo shrooms join <TOKEN>"
+	@echo "  sudo launchctl bootstrap system /Library/LaunchDaemons/xyz.vpavlin.shrooms.plist"
+	@echo
+	@echo "agents on the mesh (optional, as yourself — not root):"
+	@echo "  sed -e 's#/usr/local/#$(PREFIX)/#g' -e \"s#SHROOMS_HOME#\$$HOME#g\" packaging/xyz.vpavlin.shrooms-agent.plist > ~/Library/LaunchAgents/xyz.vpavlin.shrooms-agent.plist"
+	@echo "  launchctl bootstrap gui/$${SUDO_UID:-$$(id -u)} ~/Library/LaunchAgents/xyz.vpavlin.shrooms-agent.plist"
+else
 	install -m 0644 $(LD_LIB)/*.so $(DESTDIR)$(LIBDIR)/
 	@cp $(LD_LIB)/*.so.* $(DESTDIR)$(LIBDIR)/ 2>/dev/null || true
 	CGO_LDFLAGS="-L$(abspath $(LD_LIB)) -llogosdelivery -Wl,-rpath,$(LIBDIR)" 		$(GO) build -trimpath $(GOTAGS) -ldflags "-X main.version=$(VERSION)" 		-o $(DESTDIR)$(PREFIX)/bin/shrooms ./cmd/shrooms
@@ -200,6 +239,7 @@ install: check-lib
 	@echo "to undo this:"
 	@echo "  sudo make uninstall    # the software; config and identity stay"
 	@echo "  sudo make purge        # those too, as if never installed"
+endif
 
 ## Remove the software. Config and identity stay, so this machine rejoins as
 ## the same device; `make purge` takes those too.

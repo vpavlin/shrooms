@@ -64,7 +64,7 @@ func run() error {
 	port := flag.Int("port", agent.Port, "port on each mesh address")
 	stateDir := flag.String("state", filepath.Join(home, ".local", "share", "shrooms-agent"), "where sessions and their history are kept")
 	claude := flag.String("claude", "claude", "the claude binary")
-	sock := flag.String("socket", "/run/shrooms/shrooms.sock", "the shrooms daemon's control socket")
+	sock := flag.String("socket", agent.DefaultDaemonSocket, "the shrooms daemon's control socket")
 	verbose := flag.Bool("verbose", false, "log Claude Code's stderr")
 	sttModel := flag.String("stt-model", filepath.Join(home, ".local", "share", "whisper", "ggml-parakeet-tdt-0.6b-v3-q4_k.bin"),
 		"ggml model for voice notes, Parakeet or Whisper (docs/speech-to-text.md); voice notes are off when it is missing")

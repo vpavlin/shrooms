@@ -39,14 +39,6 @@ import (
 	"github.com/vpavlin/shrooms/internal/wg"
 )
 
-// DefaultSocket is the daemon's control socket. The CLI is a thin client over
-// it, which also gives monitoring a hook for free.
-const DefaultSocket = "/run/shrooms/shrooms.sock"
-
-// LegacySocket is where the daemon listened before the rename. The CLI falls
-// back to it so a running pre-rename daemon stays reachable from a new binary.
-const LegacySocket = "/run/logos-vpn/logos-vpn.sock"
-
 // errRestartRequested ends the daemon because somebody asked it to, over the
 // control socket. Distinct from a fault so the exit line says which it was —
 // "restarted on request" and "restarted because the rendezvous plane was deaf"
@@ -383,20 +375,21 @@ func cmdDaemon(args []string) error {
 		// Serving DNS and being asked are different things; the daemon used to
 		// do only the first and report success. Scoped to the suffix, so the
 		// system's own resolvers keep everything else.
-		if err := dnssrv.Register(ctx, cfg.Interface, self, cfg.HostsSuffix, also...); err != nil {
+		primaryIface := instances[0].tunName
+		if err := dnssrv.Register(ctx, primaryIface, self, cfg.HostsSuffix, also...); err != nil {
 			dns.Err = err.Error()
 			rt.dns.Store(&dns)
 			log.Warn("could not register the resolver with the host; "+
 				"mesh names will not resolve system-wide",
 				"err", err,
-				"hint", dnssrv.RegisterCommand("", cfg.Interface, self.String(),
+				"hint", dnssrv.RegisterCommand("", primaryIface, self.String(),
 					cfg.HostsSuffix, also...))
 		} else {
 			log.Info("resolver registered with the host",
-				"interface", cfg.Interface, "domain", "~"+cfg.HostsSuffix)
+				"interface", primaryIface, "domain", "~"+cfg.HostsSuffix)
 			dns.Registered = true
 			rt.dns.Store(&dns)
-			defer dnssrv.Unregister(cfg.Interface)
+			defer dnssrv.Unregister(primaryIface)
 		}
 	}
 
@@ -1502,6 +1495,7 @@ func watchRendezvous(ctx context.Context, log *slog.Logger, instances []*instanc
 func restartable() bool {
 	return os.Getenv("INVOCATION_ID") != "" ||
 		os.Getenv("NOTIFY_SOCKET") != "" ||
+		os.Getenv("SHROOMS_SUPERVISED") != "" ||
 		os.Getpid() == 1
 }
 
@@ -1619,12 +1613,13 @@ func serveControl(ctx context.Context, log *slog.Logger, path string, instances 
 			out.OverlayV4 = v4self.String()
 		}
 		for _, in := range instances {
+			iface := in.tunName
 			ms := meshStatus{
 				Label:   in.label,
 				Device:  hex.EncodeToString(in.mesh.DevicePub()),
 				Overlay: in.self.String(),
 				Prefix:  in.prefix.String(),
-				Iface:   in.iface,
+				Iface:   iface,
 				Port:    in.listenPort(),
 				Peers:   len(in.mesh.Roster().Current(now)),
 			}

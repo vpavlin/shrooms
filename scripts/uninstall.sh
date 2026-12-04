@@ -433,6 +433,24 @@ if [ -n "$UNITS" ]; then
     done
 fi
 
+# launchd, on a Mac. KeepAlive restarts a missing binary every few seconds
+# until the plist is booted out, and a reboot brings it back. Skipped under
+# DESTDIR: that run is a staged tree, and bootout would touch this machine.
+if [ $STAGED -eq 0 ] && command -v launchctl >/dev/null 2>&1; then
+    daemon_plist=/Library/LaunchDaemons/xyz.vpavlin.shrooms.plist
+    if [ -f "$daemon_plist" ]; then
+        launchctl bootout system "$daemon_plist" >/dev/null 2>&1 || true
+        say "    stopped xyz.vpavlin.shrooms"
+    fi
+    agent_home=${ADMIN_HOME:-$HOME}
+    agent_plist="$agent_home/Library/LaunchAgents/xyz.vpavlin.shrooms-agent.plist"
+    if [ -n "$agent_home" ] && [ -f "$agent_plist" ]; then
+        agent_uid=$(id -u "${SUDO_USER:-$(id -un)}" 2>/dev/null || id -u)
+        launchctl bootout "gui/$agent_uid" "$agent_plist" >/dev/null 2>&1 || true
+        say "    stopped xyz.vpavlin.shrooms-agent"
+    fi
+fi
+
 for c in $CONTAINERS; do
     step "removing the $c container"
     run "$RUNTIME" rm -f "$c"
@@ -474,6 +492,11 @@ done
 # who enabled it still has a wants-link in their own ~/.config, which is theirs
 # and is left alone — systemd ignores a link to a unit that no longer exists.
 zap "$DESTDIR/etc/systemd/user/shrooms-agent.service"
+
+# The launchd plists. The daemon's is system-wide. The agent's is the
+# invoking user's, which under DESTDIR is the same path inside the staged tree.
+zap "$DESTDIR/Library/LaunchDaemons/xyz.vpavlin.shrooms.plist"
+zap "$DESTDIR${ADMIN_HOME:-$HOME}/Library/LaunchAgents/xyz.vpavlin.shrooms-agent.plist"
 
 # Completion lands in whichever of these the installer found, so all are checked.
 for d in /usr/share/bash-completion/completions \

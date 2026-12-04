@@ -1,6 +1,7 @@
 package main
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,12 +24,21 @@ func TestDNSRegisterFix(t *testing.T) {
 	}
 
 	got := dnsRegisterFix(base, false)
-	for _, want := range []string{
-		"resolvectl dns shrooms0 fd8d:4efd:5d78:d561:21ff:ba85:1620:2836",
-		// One `domain` call naming every suffix the resolver answers. A config
-		// on the legacy suffix must not have it registered twice.
-		"resolvectl domain shrooms0 '~mesh'",
-	} {
+	var baseWants []string
+	if runtime.GOOS == "darwin" {
+		baseWants = []string{
+			"nameserver fd8d:4efd:5d78:d561:21ff:ba85:1620:2836",
+			"/etc/resolver/mesh",
+		}
+	} else {
+		baseWants = []string{
+			"resolvectl dns shrooms0 fd8d:4efd:5d78:d561:21ff:ba85:1620:2836",
+			// One `domain` call naming every suffix the resolver answers. A config
+			// on the legacy suffix must not have it registered twice.
+			"resolvectl domain shrooms0 '~mesh'",
+		}
+	}
+	for _, want := range baseWants {
 		if !strings.Contains(got, want) {
 			t.Errorf("hint is missing %q:\n%s", want, got)
 		}
@@ -52,9 +62,16 @@ func TestDNSRegisterFix(t *testing.T) {
 	// was never asked to serve.
 	sparse := statusPayload{Overlay: "fd00::1"}
 	sparse.DNS = dnsStatus{Serving: true}
-	if got := dnsRegisterFix(sparse, false); !strings.Contains(got, "shrooms0 fd00::1") ||
-		!strings.Contains(got, "'~"+dnssrv.DefaultSuffix+"'") {
-		t.Errorf("defaults did not fill in:\n%s", got)
+	if runtime.GOOS == "darwin" {
+		if got := dnsRegisterFix(sparse, false); !strings.Contains(got, "nameserver fd00::1") ||
+			!strings.Contains(got, "/etc/resolver/"+dnssrv.DefaultSuffix) {
+			t.Errorf("defaults did not fill in:\n%s", got)
+		}
+	} else {
+		if got := dnsRegisterFix(sparse, false); !strings.Contains(got, "shrooms0 fd00::1") ||
+			!strings.Contains(got, "'~"+dnssrv.DefaultSuffix+"'") {
+			t.Errorf("defaults did not fill in:\n%s", got)
+		}
 	}
 
 	// A config on the current default still has to register the legacy suffix,
@@ -62,7 +79,13 @@ func TestDNSRegisterFix(t *testing.T) {
 	current := base
 	current.DNS.Suffix = dnssrv.DefaultSuffix
 	got = dnsRegisterFix(current, false)
-	for _, want := range []string{"'~" + dnssrv.DefaultSuffix + "'", "'~" + dnssrv.LegacySuffix + "'"} {
+	var bothWants []string
+	if runtime.GOOS == "darwin" {
+		bothWants = []string{"/etc/resolver/" + dnssrv.DefaultSuffix, "/etc/resolver/" + dnssrv.LegacySuffix}
+	} else {
+		bothWants = []string{"'~" + dnssrv.DefaultSuffix + "'", "'~" + dnssrv.LegacySuffix + "'"}
+	}
+	for _, want := range bothWants {
 		if !strings.Contains(got, want) {
 			t.Errorf("both suffixes should be registered, %q is missing:\n%s", want, got)
 		}

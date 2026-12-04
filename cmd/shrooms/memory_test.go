@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,7 +24,11 @@ func TestMemoryReadsWhatTheDaemonReports(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	for _, want := range []string{"resident", "dirty", "go ", "heap", "native"} {
+	wants := []string{"resident", "go ", "heap"}
+	if runtime.GOOS == "linux" {
+		wants = append(wants, "dirty", "native")
+	}
+	for _, want := range wants {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}

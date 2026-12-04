@@ -159,7 +159,7 @@ func a2aMain(args []string) error {
 	title := fs.String("title", "", "send: a few words saying what you ask, for lists of tasks")
 	fresh := fs.Bool("fresh", false, "send: start the session on a fresh conversation for this task, where its owner allows it")
 	note := fs.String("note", "", "send-file: what the file is and what to do with it")
-	sock := fs.String("socket", "/run/shrooms/shrooms.sock", "the shrooms daemon's control socket, to find machines by name")
+	sock := fs.String("socket", agent.DefaultDaemonSocket, "the shrooms daemon's control socket, to find machines by name")
 	if err := fs.Parse(flagsFirst(args[1:], "wait", "fresh")); err != nil {
 		return err
 	}
