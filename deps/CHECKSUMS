@@ -47,3 +47,5 @@ da4858b2d0cd143869dacadd5d94c3143fb773192d6bc273a67dcb0b914a4a28  deps-v3/liblog
 09714d08151f130d1484cd881e5430fe82f233072c6c1136894dd599fd824bbe  deps-v4/liblogosdelivery-linux-arm64.tar.gz
 40bcce8b0f0844eda43cf30b2bc7f54d9926e7d1f368d6880e691fabd5f5b78d  deps-v5/liblogosdelivery-linux-amd64.tar.gz
 d0c9ed2625469ca8259c9d48477085d646ac691462374b6d856b569c3bd5d04d  deps-v5/liblogosdelivery-linux-arm64.tar.gz
+dd15b3664b286b174c351914fd57c8b93637749506c191abf927b280e2de6f77  libp2p-module-v1/libp2p_module-linux-amd64.lgx
+34d9e3f7e869f15689783fd9dbe1ca3852be2fce1d62bdaf439416eba2728982  libp2p-module-v1/libp2p_module-linux-arm64.lgx
