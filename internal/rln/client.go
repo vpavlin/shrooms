@@ -13,6 +13,7 @@ import (
 // waits for one per request.
 type Client struct {
 	Addr string
+	t    tracker
 	// Timeout bounds one question. A proof takes about half a second through
 	// logosctl; the rest is slack for a busy host.
 	Timeout time.Duration
@@ -46,6 +47,12 @@ func (c *Client) ValidateProof(signalHex string, ts uint64, proofJSON string) st
 // A helper that cannot be reached, or that fails, is transient: the library
 // retries, and meanwhile publishes without a proof, which logos.test accepts.
 func (c *Client) ask(req Request) string {
+	reply := c.answer(req)
+	c.t.observe(req.Op, reply, time.Now())
+	return reply
+}
+
+func (c *Client) answer(req Request) string {
 	resp, err := c.roundTrip(req)
 	if err != nil {
 		return failure(req.Op, classTransient, "rln_helper_transport", err.Error())
@@ -55,6 +62,9 @@ func (c *Client) ask(req Request) string {
 	}
 	return resp.Result
 }
+
+// Stats is what the replies so far say about this daemon's RLN.
+func (c *Client) Stats() Stats { return c.t.snapshot() }
 
 func (c *Client) roundTrip(req Request) (Response, error) {
 	var resp Response
