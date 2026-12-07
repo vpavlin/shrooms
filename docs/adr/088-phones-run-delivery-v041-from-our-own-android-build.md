@@ -102,3 +102,40 @@ emulator, and the patch's case (a failed DNS probe with no peers).
   `fetch-android-lib.sh`, and its hashes in `deps/CHECKSUMS`, in one commit.
 - The library's compiled-in logos.test entry nodes are still the ones rotated
   out on 2026-11-27, so ADR-085's list stays necessary on the phone too.
+
+## Amended 2026-12-07: an Edge node runs no discv5 and no rendezvous
+
+From the day the phone moved to v0.41 (build vc94, 2026-12-03), Shrooms'
+traffic on it doubled, from about 175 MB sent a day to over 400 MB, and the
+owner charged the phone three times on 2026-12-06. `dumpsys batterystats` on
+2026-12-07: in 2 h 25 min on battery, Shrooms kept the mobile radio active
+for 49 min 33 s, 111 of its 117 mAh, with CPU at 4 mAh; about 470,000
+packets in 70 MB.
+
+The cause is a default, not our config, which did not change. v0.38.1
+(`waku/api/api_conf.nim`) set Edge's protocols and left discv5 and
+rendezvous "for user choice", defaulting to off. v0.41.0, given our flat
+config, applies Edge's flags and then fills every protocol Edge does not name
+from the kernel defaults (`parseFlatConf`, `DefaultKernelModeFlags`), which
+turn discv5 and rendezvous on. So the phone ran a discv5 DHT all day: a
+stream of small UDP packets that never let the radio rest.
+
+`asBefore` in the binding now sets `discv5Discovery: false` and
+`rendezvous: false` for an Edge node, as it already restores the other
+defaults v0.40 changed. Checked on the laptop with the same library and the
+phone's config: before, a discv5 UDP port bound and rendezvous mounted;
+after, neither, with relay off and peer exchange still on, which is how an
+Edge node finds its service peers. Core nodes are unchanged.
+
+The first fix (vc95) did not lower the traffic, only its cost while the
+phone was on Wi-Fi: the same 2026-12-07, Shrooms alone (Agents and Loam
+stopped) still moved about 9 kB/s in 73 packets a second, and phone-wide TCP
+outnumbered UDP almost three to one. The Delivery node held 37-53
+connections, had about 8 dials pending at any time and touched 56 distinct
+peers in a minute: both versions allow 150 connections, and peer exchange
+keeps the table full. An Edge node uses a handful of service peers, so
+`asBefore` also caps it at 16 (`edgeMaxConnections`). Not lower: v0.41
+reserves half the connections for relay even with relay off, wants 8 there,
+and at 12 crashes with SIGSEGV in `setShardGetter` instead of refusing the
+config. With 16, the same laptop check connected and completed a publish
+and receive round trip in 151 ms.
