@@ -247,3 +247,23 @@ reported:
 - No stable app-level discovery API from Logos, if the libp2p calls keep
   changing under us (anoncomms-pm #89, the API simplification, is not
   implemented).
+
+## First run on the real network (2026-12-07)
+
+Home mesh, with the device side (branch `relay-discovery-client`) on the
+laptop and on scribe, and k11 left on the old build as a control. The vps ran
+a test relay on UDP 51830 with `shrooms-relay-advertise` beside it. The laptop
+had `mesh.home.relay_discover = "only"` and a Logos Core session of its own.
+
+- The laptop found the relay on its 4th lookup, about 3 minutes after
+  starting, and it answered the routability challenge.
+- scribe heard it from the laptop's next home announce ("named by laptop").
+- With the laptop on USB tethering through the phone (undialable), scribe
+  registered at the relay and the tunnel came up through it: 641 KB / 95 KB,
+  ping about 63 ms. The relay's own log: 2 devices registered, 233 KB carried.
+- k11, on the old build, ignored the named relay and got no handshake, as
+  the design expects of a peer that does not read the field; the relay
+  dropped the 58 packets the laptop addressed to k11's unregistered handle.
+
+Not yet tried: a phone using a relay its peers share, fail-over when the relay
+goes, and several relays.
