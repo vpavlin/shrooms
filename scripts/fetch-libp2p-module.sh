@@ -42,5 +42,8 @@ if [ "$got" != "$want" ]; then
     echo "checksum mismatch for $TAG/$ASSET: expected $want, got $got" >&2
     exit 1
 fi
+# mktemp makes it 0600, and the image copies modes as they are: the advertiser
+# runs as nobody and could not have read its own module.
+chmod 0644 "$tmp"
 mv "$tmp" "$DEST"
 echo "==> $DEST ok"
