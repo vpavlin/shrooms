@@ -31,6 +31,16 @@ const (
 	// state never lapses.
 	PathRefresh = 5 * time.Second
 
+	// SweepEvery is how often a peer with a working path still has every
+	// candidate probed, to notice a better path (a LAN appearing beside a
+	// relayed one). Between sweeps a refresh pings only the path in use.
+	//
+	// Refreshing every candidate every PathRefresh cost a phone about 36 UDP
+	// packets a second with 12 peers at ~6 addresses each, once each way:
+	// 39/s measured, about half of Shrooms' traffic on it (2026-12-07). The
+	// path in use is the only one whose freshness anything depends on.
+	SweepEvery = time.Minute
+
 	// ProbeTimeout discards an unanswered probe.
 	ProbeTimeout = 10 * time.Second
 	// PathForget is how long a path may go unanswered before it is dropped
@@ -110,6 +120,10 @@ type Prober struct {
 	// selected is the path currently in use per peer, so Best can keep it
 	// rather than re-racing near-equal candidates on every call.
 	selected map[string]netip.AddrPort
+
+	// lastSweep is when each peer last had all its candidates probed
+	// (SweepEvery).
+	lastSweep map[string]time.Time
 
 	// heard is where each peer's packets have actually arrived from, which is
 	// the only evidence available about a peer that announces no address at
@@ -212,6 +226,22 @@ func (p *Prober) Probe(peerID string, candidates []netip.AddrPort, now time.Time
 		kept = kept[:MaxCandidates+1]
 	}
 	candidates = kept
+
+	// A refresh of a working path pings that path alone; every candidate is
+	// probed when there is no working path, and once per SweepEvery.
+	p.mu.Lock()
+	if p.lastSweep == nil {
+		p.lastSweep = make(map[string]time.Time)
+	}
+	if sel, ok := p.selected[peerID]; ok && now.Sub(p.lastSweep[peerID]) < SweepEvery {
+		if cur, ok := p.paths[peerID][sel]; ok && cur.Fresh(now) {
+			candidates = []netip.AddrPort{sel}
+		}
+	}
+	if len(candidates) != 1 || p.selected[peerID] != candidates[0] {
+		p.lastSweep[peerID] = now
+	}
+	p.mu.Unlock()
 
 	// Paths this peer has not answered on for PathForget are forgotten here,
 	// on its next probe, so the record does not keep addresses from networks

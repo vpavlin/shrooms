@@ -18,7 +18,7 @@ number appears, its source is named.
 | [006](006-rotating-rendezvous-topics.md) | Rotating rendezvous topics on a stable shard | accepted |
 | [007](007-separate-device-and-wireguard-keys.md) | Separate device and WireGuard keys | accepted |
 | [008](008-bearer-network-key-for-v1.md) | A bearer network key for v1 | accepted, temporary |
-| [009](009-probe-before-setting-endpoint.md) | Probe candidates before setting a WireGuard endpoint | accepted |
+| [009](009-probe-before-setting-endpoint.md) | Probe candidates before setting a WireGuard endpoint | accepted; amended 2026-12-07: a working path is refreshed on its own, every candidate only once a minute |
 | [010](010-ship-a-container-not-a-binary.md) | Ship a container image, not a binary | accepted |
 | [011](011-no-mixnet.md) | No mixnet in the data path | accepted |
 | [012](012-relay-hosting.md) | Who runs the relay (you may not need a VPS) | accepted |
