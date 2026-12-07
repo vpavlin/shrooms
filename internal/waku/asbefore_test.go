@@ -10,6 +10,9 @@ import "testing"
 func TestEdgeNodeRunsNoDiscv5OrRendezvous(t *testing.T) {
 	for _, mode := range []string{"Edge", "edge"} {
 		got := asBefore(Config{"mode": mode})
+		if got["maxConnections"] != edgeMaxConnections {
+			t.Errorf("mode %s: maxConnections=%v, want %d", mode, got["maxConnections"], edgeMaxConnections)
+		}
 		if got["discv5Discovery"] != false || got["rendezvous"] != false {
 			t.Errorf("mode %s: discv5Discovery=%v rendezvous=%v, want both false", mode, got["discv5Discovery"], got["rendezvous"])
 		}
@@ -21,6 +24,9 @@ func TestCoreNodeKeepsDiscovery(t *testing.T) {
 	got := asBefore(Config{"mode": "Core"})
 	if _, set := got["discv5Discovery"]; set {
 		t.Errorf("Core got discv5Discovery=%v; it should be left to the library", got["discv5Discovery"])
+	}
+	if _, set := got["maxConnections"]; set {
+		t.Errorf("Core got maxConnections=%v; it should be left to the library", got["maxConnections"])
 	}
 	if _, set := got["rendezvous"]; set {
 		t.Errorf("Core got rendezvous=%v; it should be left to the library", got["rendezvous"])

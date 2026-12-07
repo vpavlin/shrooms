@@ -126,3 +126,16 @@ defaults v0.40 changed. Checked on the laptop with the same library and the
 phone's config: before, a discv5 UDP port bound and rendezvous mounted;
 after, neither, with relay off and peer exchange still on, which is how an
 Edge node finds its service peers. Core nodes are unchanged.
+
+The first fix (vc95) did not lower the traffic, only its cost while the
+phone was on Wi-Fi: the same 2026-12-07, Shrooms alone (Agents and Loam
+stopped) still moved about 9 kB/s in 73 packets a second, and phone-wide TCP
+outnumbered UDP almost three to one. The Delivery node held 37-53
+connections, had about 8 dials pending at any time and touched 56 distinct
+peers in a minute: both versions allow 150 connections, and peer exchange
+keeps the table full. An Edge node uses a handful of service peers, so
+`asBefore` also caps it at 16 (`edgeMaxConnections`). Not lower: v0.41
+reserves half the connections for relay even with relay off, wants 8 there,
+and at 12 crashes with SIGSEGV in `setShardGetter` instead of refusing the
+config. With 16, the same laptop check connected and completed a publish
+and receive round trip in 151 ms.

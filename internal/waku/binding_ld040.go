@@ -199,8 +199,21 @@ func New(cfg Config) (*Node, error) {
 //     its traffic doubled from the day the phone moved to v0.41 (ADR-088).
 //     Edge finds its service peers through peer exchange, which stays on.
 //
+//   - An Edge node with few connections. Both versions allow 150, and peer
+//     exchange alone kept a phone at 37-53 connections, dialling 8 more at
+//     any moment and 56 distinct peers a minute: 87 TCP segments a second,
+//     the bulk of its traffic once discv5 was off (2026-12-07, vc95). An
+//     Edge node uses a handful of service peers (filter, lightpush, store,
+//     peer exchange); edgeMaxConnections leaves room for spares.
+//     Not lower: v0.41 reserves half the connections for relay even with
+//     relay off, wants at least 8 there, and at 12 crashes with SIGSEGV in
+//     setShardGetter instead of refusing the config (laptop, 2026-12-07).
+//
 // Here rather than in the callers because the July library refuses options it
 // does not know, and the callers serve both bindings.
+// edgeMaxConnections caps an Edge node's peers; see asBefore.
+const edgeMaxConnections = 16
+
 func asBefore(cfg Config) Config {
 	out := make(Config, len(cfg)+5)
 	for k, v := range cfg {
@@ -210,6 +223,7 @@ func asBefore(cfg Config) Config {
 	if mode, _ := out["mode"].(string); strings.EqualFold(mode, "edge") {
 		defaults["discv5Discovery"] = false
 		defaults["rendezvous"] = false
+		defaults["maxConnections"] = edgeMaxConnections
 	}
 	for k, v := range defaults {
 		if _, set := out[k]; !set {
