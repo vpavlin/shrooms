@@ -102,3 +102,27 @@ emulator, and the patch's case (a failed DNS probe with no peers).
   `fetch-android-lib.sh`, and its hashes in `deps/CHECKSUMS`, in one commit.
 - The library's compiled-in logos.test entry nodes are still the ones rotated
   out on 2026-11-27, so ADR-085's list stays necessary on the phone too.
+
+## Amended 2026-12-07: an Edge node runs no discv5 and no rendezvous
+
+From the day the phone moved to v0.41 (build vc94, 2026-12-03), Shrooms'
+traffic on it doubled, from about 175 MB sent a day to over 400 MB, and the
+owner charged the phone three times on 2026-12-06. `dumpsys batterystats` on
+2026-12-07: in 2 h 25 min on battery, Shrooms kept the mobile radio active
+for 49 min 33 s, 111 of its 117 mAh, with CPU at 4 mAh; about 470,000
+packets in 70 MB.
+
+The cause is a default, not our config, which did not change. v0.38.1
+(`waku/api/api_conf.nim`) set Edge's protocols and left discv5 and
+rendezvous "for user choice", defaulting to off. v0.41.0, given our flat
+config, applies Edge's flags and then fills every protocol Edge does not name
+from the kernel defaults (`parseFlatConf`, `DefaultKernelModeFlags`), which
+turn discv5 and rendezvous on. So the phone ran a discv5 DHT all day: a
+stream of small UDP packets that never let the radio rest.
+
+`asBefore` in the binding now sets `discv5Discovery: false` and
+`rendezvous: false` for an Edge node, as it already restores the other
+defaults v0.40 changed. Checked on the laptop with the same library and the
+phone's config: before, a discv5 UDP port bound and rendezvous mounted;
+after, neither, with relay off and peer exchange still on, which is how an
+Edge node finds its service peers. Core nodes are unchanged.

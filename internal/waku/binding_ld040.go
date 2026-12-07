@@ -81,6 +81,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime/cgo"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -184,18 +185,33 @@ func New(cfg Config) (*Node, error) {
 //     finished starting (start's callback timed out, laptop, 2026-10-24); off,
 //     it was connected in 3 s. The July library ran QUIC on a random port
 //     nobody's firewall opened, so nothing reached it there either.
+//
 //   - Ports the kernel picks. The July library did that; v0.40 takes 60000
 //     for TCP and 9000 for discovery, so a second node on a machine (a test
 //     beside a running daemon) failed with "Address already in use".
 //
+//   - An Edge node without discv5 and rendezvous. v0.38.1 left both off for
+//     Edge unless asked; v0.41.0, given our flat config, fills every protocol
+//     Edge does not name from the kernel defaults, which turn both on
+//     (logos_delivery_conf_json.nim parseFlatConf, DefaultKernelModeFlags).
+//     A phone then ran a discv5 DHT all day: on 2026-12-07 Shrooms kept the
+//     mobile radio up for 49 of 145 minutes on battery (111 mAh, CPU 4), and
+//     its traffic doubled from the day the phone moved to v0.41 (ADR-088).
+//     Edge finds its service peers through peer exchange, which stays on.
+//
 // Here rather than in the callers because the July library refuses options it
 // does not know, and the callers serve both bindings.
 func asBefore(cfg Config) Config {
-	out := make(Config, len(cfg)+3)
+	out := make(Config, len(cfg)+5)
 	for k, v := range cfg {
 		out[k] = v
 	}
-	for k, v := range map[string]any{"quicSupport": false, "tcpPort": 0, "discv5UdpPort": 0} {
+	defaults := map[string]any{"quicSupport": false, "tcpPort": 0, "discv5UdpPort": 0}
+	if mode, _ := out["mode"].(string); strings.EqualFold(mode, "edge") {
+		defaults["discv5Discovery"] = false
+		defaults["rendezvous"] = false
+	}
+	for k, v := range defaults {
 		if _, set := out[k]; !set {
 			out[k] = v
 		}
