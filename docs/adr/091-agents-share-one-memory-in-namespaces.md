@@ -4,7 +4,7 @@
 agents use, but it would still be separated, so we need kind of a
 namespacing … a way to query all of it as long as it's allowed by the
 owner … and a headless version"); nothing built. The store is LocoBrain if it
-grows what this needs (bristinWild/locobrain#2–#6, plan in #6).
+grows what this needs (bristinWild/locobrain#2–#12, plan in #6).
 
 ## Context
 
@@ -75,6 +75,14 @@ and the mesh side of this stays the same.
   with Basecamp open and unlocked. That is not good enough for the fleet;
   step 0 (one session on the laptop, by hand) tests whether recall is worth
   it meanwhile.
+
+## Step 0, run 2026-12-08
+
+laptop/reviewer ran LocoBrain 0.3.3 in Basecamp 0.4.1, in its own cage.
+- **Setup:** keyword search only (no Ollama). The project was 181 files of this repository's docs and laptop/shrooms's memory notes. A real Claude Code client connected through `locobrain-mcp`.
+- **The MCP path works:** recall took 0.1–0.25 s, every hit cited file, heading and lines, and `remember` landed as a candidate.
+- **Ten real questions:** 6 good or OK, 2 partial, and 2 whose answer wasn't in the documents. For those two, recall returned unrelated passages and gave no sign that it had found nothing.
+- **Verdict:** usable once recall says when nothing matched (locobrain#8) and stops cutting passages at the answer (#9). Headless mode (#4) is still what fleet use waits on.
 
 ## What would change our mind
 
