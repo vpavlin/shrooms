@@ -170,8 +170,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Pinned, not ubuntu-latest. ubuntu-latest became 26.04, whose
+          # toolchain marks cgo binaries as needing x86-64-v3 (AVX2): the
+          # daemon built there refused to start on proteus (Sandy Bridge,
+          # "CPU ISA level is lower than required", 2026-12-08). 24.04 builds
+          # for the x86-64 baseline, which every amd64 machine runs.
           - arch: amd64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
