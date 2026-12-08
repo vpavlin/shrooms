@@ -4,7 +4,10 @@
 configured, you could just discover one through the service discovery");
 accepted the same day after the retest below ("we can go ahead with this and
 try it and then I'll get some blind relays running"), to be built and measured
-with relays run by other people; nothing built yet. Amends [ADR-034](034-the-admin-names-the-blind-relays.md).
+with relays run by other people. The advertiser is built (#86, running on the
+vps). The device side was built on 2026-12-07: devices name their relay in the
+announce, share up to two candidates, and look up in a session of their own.
+It ran on the home mesh with the laptop tethered, and is in review. Amends [ADR-034](034-the-admin-names-the-blind-relays.md).
 
 _Numbered 090: 087 (macOS support, #75) is in an open pull request._
 
