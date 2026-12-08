@@ -143,6 +143,14 @@ type Mesh struct {
 	// named none of its own (advice.go). Swapped whole, so readers need no
 	// lock; allRelays is the list everything else walks.
 	adopted atomic.Pointer[[]relayTarget]
+	// found are the relays this device's own lookups returned (ADR-090,
+	// discovered.go); named is the one it is reachable through, guarded by
+	// relayMu; discKey is the discovery registrations last sent, so a change
+	// re-registers at once.
+	found     atomic.Pointer[[]relayTarget]
+	named     netip.AddrPort
+	discKey   string
+	discKnown atomic.Pointer[[]netip.AddrPort]
 	// adviceMu guards the statement held and its wire form, which is what gets
 	// repeated.
 	adviceMu      sync.Mutex
@@ -1729,17 +1737,18 @@ func (m *Mesh) announceWith(now time.Time, fresh bool) error {
 		}
 	}
 	a := &control.Announce{
-		Kind:       control.KindAnnounce,
-		DevicePub:  m.st.Identity.DevicePub,
-		WGPub:      wgPub,
-		Name:       m.cfg.Name,
-		Endpoints:  m.candidates(),
-		Seq:        seq,
-		Timestamp:  now.Unix(),
-		Relay:      m.cfg.Relay,
-		Fresh:      fresh,
-		Credential: m.st.Credential,
-		Boot:       boot,
+		Kind:        control.KindAnnounce,
+		DevicePub:   m.st.Identity.DevicePub,
+		WGPub:       wgPub,
+		Name:        m.cfg.Name,
+		Endpoints:   m.candidates(),
+		Seq:         seq,
+		Timestamp:   now.Unix(),
+		Relay:       m.cfg.Relay,
+		Fresh:       fresh,
+		Credential:  m.st.Credential,
+		Boot:        boot,
+		BlindRelays: m.AnnouncedBlindRelays(now),
 	}
 
 	// Trim until it fits. The announce is padded to a fixed size and Seal
@@ -1753,7 +1762,16 @@ func (m *Mesh) announceWith(now time.Time, fresh bool) error {
 	// usefulness: reflexive first, then configured, then local addresses.
 	raw, err := m.keys().Seal(topic.Epoch(now), m.st.Identity.DevicePriv, a)
 
-	// The bootstrap address goes first, before any endpoint. It is a
+	// Shared relay candidates go first of all (ADR-090): they help other
+	// members find a relay, while the named relay before them is how this
+	// device is reached, and is kept until the very last.
+	for err != nil && len(a.BlindRelays) > 1 && errors.Is(err, control.ErrTooLarge) {
+		a.BlindRelays = a.BlindRelays[:len(a.BlindRelays)-1]
+		m.log.Debug("announce too large; dropping a shared relay candidate")
+		raw, err = m.keys().Seal(topic.Epoch(now), m.st.Identity.DevicePriv, a)
+	}
+
+	// The bootstrap address goes next, before any endpoint. It is a
 	// convenience for somebody's *next* start (ADR-031); an endpoint is how
 	// anybody reaches this node at all, now. Losing an endpoint to keep it
 	// would be the wrong way round, and this field is new enough that the
@@ -1769,6 +1787,11 @@ func (m *Mesh) announceWith(now time.Time, fresh bool) error {
 		a.Endpoints = a.Endpoints[:len(a.Endpoints)-1]
 		m.log.Debug("announce too large; dropping the least useful endpoint",
 			"remaining", len(a.Endpoints))
+		raw, err = m.keys().Seal(topic.Epoch(now), m.st.Identity.DevicePriv, a)
+	}
+	if err != nil && len(a.BlindRelays) > 0 && errors.Is(err, control.ErrTooLarge) {
+		a.BlindRelays = nil
+		m.log.Warn("announce too large; dropping the named relay, so peers without a direct path cannot reach this device")
 		raw, err = m.keys().Seal(topic.Epoch(now), m.st.Identity.DevicePriv, a)
 	}
 
@@ -2460,6 +2483,10 @@ func (m *Mesh) syncPeers() error {
 			// pinhole open to us to stay registered, so it is reachable where
 			// it registered from — and routing it through some other relay,
 			// which it may not be registered with, would cut it off.
+		case m.viaDiscoveredRelay(p, now, !rl.ok, &peer):
+			// No direct path, and the peer named a relay it found through
+			// service discovery, or we have one and nothing else would do
+			// (ADR-090, discovered.go).
 		case rl.ok && rl.id != p.ID():
 			// No direct path. Route through the relay rather than leaving the
 			// peer unreachable — failing over is just an endpoint swap, with no
