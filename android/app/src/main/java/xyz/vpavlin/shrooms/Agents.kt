@@ -210,6 +210,26 @@ fun starredFirst(hosts: List<AgentHost>): Pair<List<Pair<AgentHost, AgentSession
     return starred to hosts.map { h -> h.copy(sessions = h.sessions.filterNot { it.starred }) }
 }
 
+/** Three days without activity: the session goes to the folded "inactive" list. */
+const val INACTIVE_MS = 3L * 24 * 3600 * 1000
+
+/**
+ * Inactive: not starred, not working or waiting, nothing for [INACTIVE_MS],
+ * and no reply waiting to be read ([keep]). Still running; only listed apart,
+ * at the end and folded. Pure, for the tests; Basecamp's isInactive is the same.
+ */
+fun isInactive(s: AgentSession, now: Long, keep: Boolean = false): Boolean =
+    !keep && !s.starred && s.state != "waiting" && s.state != "working" && s.lastTime > 0 && now - s.lastTime > INACTIVE_MS
+
+/** The hosts without their inactive sessions, and those sessions by name. */
+fun splitInactive(hosts: List<AgentHost>, now: Long, keep: (AgentHost, AgentSession) -> Boolean = { _, _ -> false }):
+    Pair<List<AgentHost>, List<Pair<AgentHost, AgentSession>>> {
+    val inactive = hosts.flatMap { h -> h.sessions.filter { isInactive(it, now, keep(h, it)) }.map { h to it } }
+        .sortedWith(compareBy({ it.second.name }, { it.first.name }))
+    val gone = inactive.map { it.first.name + "/" + it.first.mesh + "/" + it.second.name }.toSet()
+    return hosts.map { h -> h.copy(sessions = h.sessions.filterNot { (h.name + "/" + h.mesh + "/" + it.name) in gone }) } to inactive
+}
+
 /** The hosts with one session's star set as asked: shown at once, before the agent answers. */
 fun withStar(hosts: List<AgentHost>, host: String, session: String, on: Boolean): List<AgentHost> =
     hosts.map { h -> if (h.name != host) h else h.copy(sessions = h.sessions.map { if (it.name == session) it.copy(starred = on) else it }) }
@@ -483,6 +503,8 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
     if (voiceOpen) VoiceDialog { voiceOpen = false }
     // A session awaiting confirmation that it should be deleted.
     var deleting by remember { mutableStateOf<Pair<AgentHost, AgentSession>?>(null) }
+    var showInactive by remember { mutableStateOf(false) }
+    var backgroundOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // Refreshed while the list is on screen, so a session that starts waiting
@@ -541,6 +563,7 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
             return@Box
         }
         BackHandler { if (creatingOn != null) creatingOn = null else onClose() }
+        if (backgroundOpen) BackgroundDialog { backgroundOpen = false }
         deleting?.let { (h, sess) ->
             DeleteSessionDialog(h.name, h.of(sess).address, sess, onDismiss = { deleting = null },
                 onDeleted = { deleting = null; refresh++ })
@@ -569,6 +592,7 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
                 // Amber with a count while a task waits on a person.
                 Link(if (needsYou > 0) "tasks · $needsYou" else "tasks", if (needsYou > 0) Palette.Amber else Palette.Ash) { tasksOpen = true }
                 Link("voice", Palette.Ash) { voiceOpen = true }
+                Link("updates", Palette.Ash) { backgroundOpen = true }
                 Link("close", Palette.Ash) { onClose() }
             }
 
@@ -632,12 +656,13 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
             }
             val shown = onMesh(hs.orEmpty(), meshPick)
             if (hs != null && hs.isNotEmpty() && shown.isEmpty()) Label("No agents on $meshPick yet.")
-            val (starred, rest) = starredFirst(shown)
             // Read on each round's recomposition: what has gone quiet greys.
             val now = System.currentTimeMillis()
             // Replies not yet seen here, redrawn as sessions are read.
             val unreadTick by Unread.changed.collectAsState()
             fun unread(h: AgentHost, sess: AgentSession) = unreadTick.let { Unread.of(ctx, h.name, sess) }
+            val (starred, listed) = starredFirst(shown)
+            val (rest, inactive) = splitInactive(listed, now) { h, sess -> unread(h, sess) > 0 }
             fun star(h: AgentHost, sess: AgentSession) {
                 hosts = withStar(hosts.orEmpty(), h.name, sess.name, !sess.starred)
                 scope.launch {
@@ -677,7 +702,11 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
                     }
                     if (h.sessions.isEmpty()) {
                         val all = hs.orEmpty().firstOrNull { it.name == h.name && it.mesh == h.mesh }?.sessions.orEmpty()
-                        item(key = "e-" + h.name + "@" + h.mesh) { Label(if (all.isEmpty()) "no sessions yet" else "all starred") }
+                        item(key = "e-" + h.name + "@" + h.mesh) { Label(when {
+                            all.isEmpty() -> "no sessions yet"
+                            all.all { it.starred } -> "all starred"
+                            else -> "all starred or inactive"
+                        }) }
                     }
                     itemsIndexed(h.sessions, key = { _, s -> h.name + "@" + h.mesh + "/" + s.name }) { _, s ->
                         SessionRow(s, reachable = up, unread = unread(h, s), onStar = { star(h, s) }, onLongPress = { deleting = h to s }) {
@@ -685,10 +714,54 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
                         }
                     }
                 }
+                if (inactive.isNotEmpty()) {
+                    item(key = "inactive") {
+                        Column(Modifier.padding(top = 14.dp)) {
+                            Text((if (showInactive) "▾ " else "▸ ") + "INACTIVE · ${inactive.size}",
+                                style = MaterialTheme.typography.labelSmall, color = Palette.Ash,
+                                modifier = Modifier.clickable { showInactive = !showInactive }.padding(vertical = 6.dp))
+                            if (showInactive) Label("Nothing for 3 days. Still running; each comes back up when it does anything.")
+                        }
+                    }
+                    if (showInactive) {
+                        itemsIndexed(inactive, key = { _, p -> "i-" + p.first.name + "@" + p.first.mesh + "/" + p.second.name }) { _, (h, sess) ->
+                            SessionRow(sess, where = h.name, reachable = HostCache.reachable(h), unread = unread(h, sess), onStar = { star(h, sess) }, onLongPress = { deleting = h to sess }) {
+                                open = h.of(sess).let { OpenSession(it.address, h.name, it.mesh, sess.name) }
+                            }
+                        }
+                    }
+                }
                 item(key = "bottom") { Spacer(Modifier.height(24.dp)) }
             }
         }
     }
+}
+
+/** Background updates: Live, Battery saver or Off (ADR-093). */
+@Composable
+private fun BackgroundDialog(onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    var mode by remember { mutableStateOf(AgentWatch.background(ctx)) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.Panel,
+        title = { Text("Updates with the app closed", style = MaterialTheme.typography.titleMedium, color = Palette.Bone) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AgentWatch.Background.values().forEach { b ->
+                    Column(Modifier.fillMaxWidth().clickable { mode = b; AgentWatch.setBackground(ctx, b) }.padding(vertical = 4.dp)) {
+                        Text((if (mode == b) "● " else "○ ") + b.title, style = MaterialTheme.typography.bodyMedium,
+                            color = if (mode == b) Palette.Phosphor else Palette.Bone)
+                        Text(b.about, style = MaterialTheme.typography.bodySmall, color = Palette.Ash)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Text("DONE", style = MaterialTheme.typography.labelSmall, color = Palette.Phosphor,
+                modifier = Modifier.clickable { onDismiss() }.padding(12.dp))
+        },
+    )
 }
 
 @Composable
