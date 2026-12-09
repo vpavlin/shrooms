@@ -553,6 +553,18 @@ session's `turns` less those there were when it was last open on that device
 with the app in front; each device keeps its own, and a session seen for the
 first time starts read.
 
+**Inactive sessions** (ADR-093): a session with nothing for three days, not
+starred, not working or waiting and, on the phone, with no reply unread, is
+listed apart at the end of the list, folded under "INACTIVE · n". It is not
+stopped, and it is back in its machine's list as soon as it does anything.
+
+**Updates with the app closed** (ADR-093), on the phone: "updates" on the
+Agents screen. *Battery saver*, the default, has the watcher wait 15 s (60 s
+with the screen off) and twice as long after every round in which nothing
+changed, up to five minutes; any change or the screen coming on makes it quick
+again. *Live* keeps the 15 s and 60 s. *Off* stops the watcher and its
+permanent notification.
+
 **The outbox.** Both apps write through one: a message or voice note goes
 there first and is sent from there — at once if the machine answers, later if
 not — in order per session, shown as *queued* and cancellable until it has

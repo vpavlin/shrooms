@@ -642,6 +642,17 @@ Item {
         root.hostByKey = by
         root.hostKeys = stableKeys(hostKeys, keys)
     }
+    property var inactiveKeys: []
+    property var inactiveByKey: ({})
+    onInactiveSessionsChanged: {
+        var keys = [], by = {}
+        for (var i = 0; i < inactiveSessions.length; i++) {
+            var k = hostKey(inactiveSessions[i].host) + "\t" + inactiveSessions[i].sess.name
+            keys.push(k); by[k] = inactiveSessions[i]
+        }
+        root.inactiveByKey = by
+        root.inactiveKeys = stableKeys(inactiveKeys, keys)
+    }
     onStarredSessionsChanged: {
         var keys = [], by = {}
         for (var i = 0; i < starredSessions.length; i++) {
@@ -2217,6 +2228,27 @@ Item {
         return out
     }
     function unstarred(h) { return (h.sessions || []).filter(function(x) { return !x.starred }) }
+    // Inactive: nothing for inactiveMs, not starred, not working or waiting.
+    // Shown last and folded, not closed: a session you haven't spoken to for
+    // days is still there, running, and comes back up the moment it does
+    // anything (the phone's splitInactive).
+    property double inactiveMs: 3 * 24 * 3600 * 1000
+    property bool showInactive: false
+    function isInactive(s, limitMs) {
+        if (!s || s.starred || s.state === "waiting" || s.state === "working") return false
+        var t = epoch(s.last_time)
+        return t > 0 && nowMs - t > (limitMs || inactiveMs)
+    }
+    function listed(h) { return (h.sessions || []).filter(function(x) { return !x.starred && !isInactive(x) }) }
+    readonly property var inactiveSessions: {
+        var out = []
+        for (var i = 0; i < shownHosts.length; i++) {
+            var ss = shownHosts[i].sessions || []
+            for (var j = 0; j < ss.length; j++) if (isInactive(ss[j])) out.push({ host: shownHosts[i], sess: ss[j] })
+        }
+        out.sort(function(a, b) { return a.sess.name === b.sess.name ? (a.host.name < b.host.name ? -1 : 1) : (a.sess.name < b.sess.name ? -1 : 1) })
+        return out
+    }
     function setStarred(h, name, on) {
         // Shown at once; the agent's answer is the next refresh's.
         var hs = agentHosts.map(function(x) {
@@ -5226,7 +5258,7 @@ Item {
                         // Its unstarred sessions by name, kept while the names
                         // are: the cards stay and their data updates in place.
                         property var sessKeys: []
-                        readonly property string sessKeyStr: root.unstarred(hostData).map(function(x) { return x.name }).join("\n")
+                        readonly property string sessKeyStr: root.listed(hostData).map(function(x) { return x.name }).join("\n")
                         onSessKeyStrChanged: if (sessKeys.join("\n") !== sessKeyStr) sessKeys = sessKeyStr === "" ? [] : sessKeyStr.split("\n")
                         Component.onCompleted: sessKeys = sessKeyStr === "" ? [] : sessKeyStr.split("\n")
                         width: hostList.availableWidth
@@ -5255,8 +5287,9 @@ Item {
                             text: "no sessions yet"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10)
                         }
                         Text {
-                            visible: hostCol.hostData.sessions.length > 0 && root.unstarred(hostCol.hostData).length === 0
-                            text: "all starred"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10)
+                            visible: hostCol.hostData.sessions.length > 0 && root.listed(hostCol.hostData).length === 0
+                            text: root.unstarred(hostCol.hostData).length === 0 ? "all starred" : "all starred or inactive"
+                            color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10)
                         }
                         Repeater {
                             model: hostCol.sessKeys
@@ -5270,6 +5303,36 @@ Item {
                             }
                         }
                     }
+                    }
+                    Column {
+                        objectName: "inactiveSection"
+                        visible: root.inactiveSessions.length > 0
+                        width: hostList.availableWidth
+                        spacing: root.sz(6)
+                        topPadding: root.sz(10)
+                        Lnk {
+                            objectName: "inactiveToggle"
+                            text: (root.showInactive ? "▾ " : "▸ ") + "INACTIVE · " + root.inactiveSessions.length
+                            onClicked: root.showInactive = !root.showInactive
+                        }
+                        Text {
+                            visible: root.showInactive
+                            width: parent.width; wrapMode: Text.WordWrap
+                            text: "Nothing for 3 days. Still running; each comes back up when it does anything."
+                            color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10)
+                        }
+                        Repeater {
+                            model: root.showInactive ? root.inactiveKeys : []
+                            delegate: SessionCard {
+                                required property string modelData
+                                readonly property var item: root.inactiveByKey[modelData]
+                                visible: !!item
+                                width: hostList.availableWidth
+                                host: item ? root.hostFor(item.host, item.sess) : ({ name: "", sessions: [] })
+                                sess: item ? item.sess : ({ name: "" })
+                                showHost: true
+                            }
+                        }
                     }
                     }
                 }

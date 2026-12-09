@@ -226,6 +226,7 @@ fi
 expect "AIPAGE state=ask pick=sealed host=" "an app's request did not open the page, or the sealed agent is not the default"
 expect "AISESSION r1 true shrooms_agents_core ai-session/1 sid-1 standard opened=new|true|fileverse state=|END" "an ai.session is not answered with this module's core and the contract, on a new sealed agent"
 expect "AIASK r2 true Three bullets. standard turn={\"message\":\"Summarise it\",\"document\":\"The doc\"} closed=sid-2 state=|END" "an ai.ask is not one turn with its content as the document, answered with the final text, its session closed"
+expect "INACTIVE=notes LISTED=shrooms" "a session idle for days is not listed apart, or a waiting one is (ADR-093)"
 expect "HOSTS=1 SESSIONS=2 ENTRIES=2 MESHES=home,office" "the agents were not listed, or a machine on two meshes is not one machine on both (it showed on whichever answered first)"
 # The tasks panel's rows: grouped Needs you / Working / Stalled / Done unacked, with the
 # acked one gone, the ages right, and each row carrying what a person needs to judge it.
