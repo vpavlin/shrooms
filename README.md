@@ -1358,8 +1358,10 @@ $ make basecamp-lgx        # build the installable package
 $ make basecamp-publish    # and put it where a device can install it
 ```
 
-`basecamp-publish` copies the package next to the F-Droid repo on the same
-machine — a stable name and a versioned one.
+`basecamp-publish` publishes the package CI merged for linux-amd64,
+linux-arm64 and darwin-arm64: a GitHub release (a stable name and a versioned
+one) and the self-hosted repository on the LAN host. The commit has to be
+pushed first, because CI builds the remote.
 
 For installing it, point Basecamp at the repository rather than handing anybody
 a file:
@@ -1375,13 +1377,17 @@ file installed by hand is the version you have until somebody remembers to look
 for a newer one.
 
 Packaged as an **LGX**: a gzipped tar of `manifest.json` plus
-`variants/<platform>/`, with a content hash per directory. The build comes from
+`variants/<platform>/`, with a content hash per directory. A release carries
+linux-amd64, linux-arm64 and darwin-arm64 in that one file.
+`.github/workflows/basecamp-packages.yml` builds the three and merges them;
+`make basecamp-publish` publishes the result. The same workflow runs on a pull
+request that changes `basecamp/` or `basecamp-agents/`. The build comes from
 [logos-module-builder](https://github.com/logos-co/logos-module-builder) through
 a twelve-line `basecamp/flake.nix`, so the manifest and its hashes are generated
-rather than hand-maintained. CI builds `lgx-portable` on every push and uploads
-it as an artifact — the plain `lgx` output can reference paths in the nix store
-of the machine that built it, which is fine for a dev loop and useless as a
-download.
+rather than hand-maintained. CI also builds the linux view's `lgx-portable` on
+every push and uploads it as an artifact — the plain `lgx` output can reference
+paths in the nix store of the machine that built it, which is fine for a dev
+loop and useless as a download.
 
 ## Status
 
