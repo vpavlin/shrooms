@@ -106,6 +106,10 @@ Item {
     Main {
         id: view
         anchors.fill: parent
+        // The fixtures' sessions are dated October 2026; by the clock most
+        // would be "inactive" and folded away (ADR-093), so their cards would
+        // not be there to check. INACTIVE below checks the real rule.
+        inactiveMs: 1e15
         bridge: QtObject {
             // As Basecamp's logos object: subscribe, and the event signal.
             signal moduleEventReceived(string moduleName, string eventName, var data)
@@ -316,6 +320,13 @@ Item {
             console.error("HOSTS=" + view.shownHosts.length + " SESSIONS=" + view.shownHosts[0].sessions.length
                           + " ENTRIES=" + view.agentHosts.length + " MESHES=" + view.shownHosts[0].meshes.join(","))
             console.error("PROBED=" + top.lastFind)
+            // ADR-093: "notes" (idle, last active in October) is listed apart;
+            // "shrooms" (waiting) stays in its machine's list.
+            // The rule itself, with the real three days, without folding the
+            // cards the later checks look at.
+            var threeDays = 3 * 24 * 3600 * 1000, ss = view.shownHosts[0].sessions
+            console.error("INACTIVE=" + ss.filter(function(x) { return view.isInactive(x, threeDays) }).map(function(x) { return x.name }).join(",")
+                          + " LISTED=" + ss.filter(function(x) { return !x.starred && !view.isInactive(x, threeDays) }).map(function(x) { return x.name }).join(","))
             view.openSession(view.agentHosts[0], "shrooms")
         }
     }
@@ -1341,6 +1352,7 @@ Item {
             var many = []
             for (var i = 0; i < 12; i++) many.push({ name: "m" + i, address: "fd00::" + (i + 1), mesh: "office", lastSeen: 1,
                 sessions: [{ name: "a" + i, state: "idle", turns: 0 }, { name: "b" + i, state: "idle", turns: 0 }] })
+            var kept = view.agentHosts
             view.agentHosts = many
             Qt.callLater(function() {
                 view.hostScroll(180)
@@ -1352,7 +1364,11 @@ Item {
                     // The reader scrolls up to the top: a refresh leaves them there.
                     view.hostScrollByHand(0)
                     view.agentHosts = many.slice()
-                    Qt.callLater(function() { Qt.callLater(function() { top.hostScrollTop = Math.round(view.hostScroll()) }) })
+                    // Then the real machines back, as the view's own poll
+                    // would put them: the checks after this one read them,
+                    // and waiting for that poll made them pass or fail on
+                    // timing (2026-12-09).
+                    Qt.callLater(function() { Qt.callLater(function() { top.hostScrollTop = Math.round(view.hostScroll()); view.agentHosts = kept }) })
                 }) })
             })
         }
