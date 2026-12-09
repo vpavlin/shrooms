@@ -188,12 +188,12 @@ func (m *Mesh) BoundHere() []string {
 	return out
 }
 
-// boundPorts is what is listening on this device's address on this mesh
-// (ADR-026), as "name:port".
+// boundPorts is what peers are told is listening here (ADR-026), as "name:port".
 //
-// Only this mesh's address, which is the whole safety property: a socket on ::
-// is reachable from every network this device is on, and listing it here would
-// claim otherwise.
+// A socket on this mesh's address is mesh-only. A common service on the
+// wildcard is not, and is named anyway: the port already answers on the mesh
+// address, and the name is the part a peer cannot see. An unnamed wildcard
+// port stays out.
 func (m *Mesh) boundPorts() []string {
 	if _, want := m.Announcing(); !want {
 		return nil

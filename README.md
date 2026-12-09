@@ -628,9 +628,12 @@ announce_bound = "true"     # list them in every member's roster
 The daemon's own ports are never announced: the name router on 80 and 443 and
 the resolver on 53 are plumbing rather than something you offer.
 [ADR-026](docs/adr/026-announce-what-is-bound.md) has the reasoning, including
-why this is off by default and why only sockets on *exactly* the mesh address
-count — one on `::` is reachable from every network the machine is on, and
-listing it as mesh-only would be a lie.
+why this is off by default. A socket on exactly the mesh address is announced
+whatever its port, because that bind is mesh-only. A socket on `0.0.0.0` or
+`::` is announced only when the port is one common program — Jellyfin on 8096,
+Immich on 2283 — since the port already answers on the mesh address and the
+name is the part a peer cannot see. A generic port there, such as 8080, stays
+quiet: the name would be a guess.
 
 ### Reaching things that are not on the mesh: LAN hosts
 
