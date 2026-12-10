@@ -1,10 +1,11 @@
 # 092. An idle phone runs no Delivery node and no keepalives
 
-**Status:** proposed 2026-12-08 for the owner to decide ("What do you think
-about shutting down the delivery node regularly or when we don't need it?",
-2026-12-07; this record asked for on 2026-12-08); nothing built. Phones
-only: desktops keep today's behaviour. From issue #53, which has the
-code-level detail.
+**Status:** proposed 2026-12-08; the owner asked to go ahead on 2026-12-10
+("would it make sense to focus on shrooms now? … try the … empty tunnel
+shutdown"), after battery stats showed Shrooms keeping the phone's radio awake
+2 h 54 min of 13 h on battery, more than any other app. Being built in two
+steps (below); step 1 built, step 2 not. Phones only: desktops keep today's
+behaviour. From issue #53, which has the code-level detail.
 
 ## Context
 
@@ -64,6 +65,32 @@ on the first packet, a network change, the app being opened, or a timer.**
 - **The mesh tolerates a node that is away.**
   - Its own silence on Delivery while idle is not a fault to repair (`RendezvousStale` in `internal/mesh/mesh.go`).
   - Peers already show it offline after 3 minutes (`OfflineAfter`) and keep it configured. They forget it only after 6 hours (`ForgetAfter`), which the 15-minute window stays well inside.
+
+## Built in two steps
+
+**Step 1 (built 2026-12-10): the mesh goes quiet; Delivery stays up.**
+- Idle is decided in `mobile/idle.go`: screen off for `IdleAfter` (5 min)
+  and no packet between the apps and any mesh for as long. The mux counts
+  those packets (`wg.Mux.LastActive`); WireGuard's and the mesh's own traffic
+  never passes through it, so keepalives don't count as use.
+- While idle (`internal/mesh/idle.go`): per-peer keepalives 0, no probing,
+  an announce only every `IdleAnnounceInterval` (10 min, well inside
+  `ForgetAfter`). The relay registration is renewed as before.
+- Wakes at once on the first packet (the mux), the screen coming on, or a
+  network change. "Save battery when idle" in Settings, on by default;
+  "Stay connected" (`stay_connected`) turns it off.
+- The 15-minute Delivery window below is not needed yet: Delivery keeps
+  receiving, so revocations arrive as before.
+
+**Step 2 (not built): Delivery stopped while idle.** Restarting the delivery
+node inside a session has crashed the library before (see `StopForRestart` in
+mobile), so it waits for repeated stop and start cycles to be tested on the
+phone's own library, and for step 1's numbers.
+
+What step 1 does not give: with keepalives off, the NAT entries toward peers
+expire, so a peer may not reach an idle phone directly until the phone sends
+something or wakes. The relay registration keeps the relay path open, but a
+peer uses it only if it picks the relay for this phone.
 
 ## Consequences
 

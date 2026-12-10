@@ -194,6 +194,9 @@ type Mesh struct {
 	reannounce   chan struct{}
 	lastAnnounce time.Time
 
+	// idle is set while the phone sleeps (ADR-092, idle.go).
+	idle atomic.Bool
+
 	// revoked holds withdrawals this node has verified for itself. Kept per
 	// node rather than asked of anyone, so a compromised peer cannot un-revoke
 	// a device by staying quiet.
@@ -772,6 +775,14 @@ func (m *Mesh) Run(ctx context.Context) error {
 				m.log.Debug("could not announce services", "err", err)
 			}
 		case now := <-probeTicker.C:
+			if m.idle.Load() {
+				// Idle (ADR-092): the relay registration is the one thing
+				// kept, and it renews itself only every RelayRefresh.
+				m.registerWithRelay()
+				m.checkExpiries(now)
+				m.pruneForgotten(now)
+				continue
+			}
 			m.probeAll(now)
 			m.registerWithRelay()
 			m.reportUnknown()
@@ -808,6 +819,10 @@ func (m *Mesh) Run(ctx context.Context) error {
 			// live before we publish to it.
 			if err := m.resubscribe(now); err != nil {
 				m.log.Warn("resubscribe failed", "err", err)
+			}
+			if m.idle.Load() && now.Sub(m.lastAnnounce) < IdleAnnounceInterval {
+				m.saveSeqMarks()
+				continue
 			}
 			if err := m.announce(now); err != nil {
 				m.log.Warn("announce failed", "err", err)
@@ -2447,7 +2462,7 @@ func (m *Mesh) syncPeers() error {
 			AllowedIP: p.Overlay,
 			Extra:     lanHostsVia(lanHosts, p.DevicePub),
 			PSK:       identity.PairPSK(m.nk, m.st.Identity.WGPub, p.WGPub),
-			Keepalive: Keepalive,
+			Keepalive: m.keepalive(),
 		}
 
 		switch {

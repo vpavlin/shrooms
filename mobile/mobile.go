@@ -96,6 +96,13 @@ type session struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
+	// Idle (ADR-092, idle.go): whether its meshes are asleep, whether this
+	// device has idle turned off, and when the session began.
+	idle          atomic.Bool
+	stayConnected bool
+	started       time.Time
+	log           *slog.Logger
+
 	// dnsIntercept and dnsServer are kept so status can report whether queries
 	// are arriving at all.
 	//
@@ -1027,6 +1034,8 @@ func NetworkChanged(addresses string) int {
 	s := running
 	mu.Unlock()
 	if s != nil {
+		// A new network is a new set of paths to find: not idle for that.
+		wake("network changed")
 		for _, in := range s.instances {
 			if in.mesh != nil {
 				in.mesh.NetworkChanged()
@@ -1301,8 +1310,12 @@ func Start(tunFd int, configDir string, dnsServers string, p Protector, l Logger
 		instances: instances,
 		mux:       mux,
 		cancel:    cancel, done: make(chan struct{}),
-		dnsIntercept: intercept,
+		dnsIntercept:  intercept,
+		stayConnected: cfg.StayConnected,
+		started:       time.Now(),
+		log:           log,
 	}
+	go watchIdle(ctx, s, log)
 
 	// One reader on the node, feeding every mesh — and any enrolment in
 	// progress. A channel delivers each event to exactly one reader, so
