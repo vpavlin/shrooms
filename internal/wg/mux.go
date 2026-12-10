@@ -6,6 +6,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
 )
@@ -47,6 +48,44 @@ type Mux struct {
 	// harmless a lost count would be. The race detector was right and the
 	// counter was wrong.
 	unrouted atomic.Uint64
+
+	// active is when a packet last went between the operating system and a
+	// mesh, in either direction (unix nanoseconds). It is what an idle phone
+	// (ADR-092) waits on: the apps' traffic, and nothing WireGuard or the mesh
+	// send for themselves, which never pass through here.
+	active atomic.Int64
+	// onWake, when set, runs once on the first packet after Sleep: the
+	// packet that ends an idle phone's quiet.
+	sleeping atomic.Bool
+	onWake   atomic.Pointer[func()]
+}
+
+// LastActive is when the apps last sent or received a mesh packet.
+func (m *Mux) LastActive() time.Time {
+	n := m.active.Load()
+	if n == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, n)
+}
+
+// Sleep arms wake to run, once, on the next packet in either direction.
+func (m *Mux) Sleep(wake func()) {
+	m.onWake.Store(&wake)
+	m.sleeping.Store(true)
+}
+
+// Awake disarms Sleep without running its function.
+func (m *Mux) Awake() { m.sleeping.Store(false) }
+
+func (m *Mux) touch() {
+	m.active.Store(time.Now().UnixNano())
+	if m.sleeping.CompareAndSwap(true, false) {
+		if f := m.onWake.Load(); f != nil && *f != nil {
+			// Not on the packet path: waking announces and reconfigures.
+			go (*f)()
+		}
+	}
 }
 
 // Port is one mesh's view of the shared device. It satisfies tun.Device, so a
@@ -131,6 +170,7 @@ func (m *Mux) dispatch(pkt []byte) {
 		if !p.owns(dst) {
 			continue
 		}
+		m.touch()
 		// Copied, because the read buffer is reused on the next iteration.
 		cp := make([]byte, len(pkt))
 		copy(cp, pkt)
@@ -205,6 +245,7 @@ func (p *Port) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 
 // Write passes packets to the real device unchanged.
 func (p *Port) Write(bufs [][]byte, offset int) (int, error) {
+	p.mux.touch()
 	return p.mux.dev.Write(bufs, offset)
 }
 

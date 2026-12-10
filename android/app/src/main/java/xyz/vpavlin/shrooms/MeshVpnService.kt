@@ -372,6 +372,7 @@ class MeshVpnService : VpnService() {
                 Mobile.start(pfd.fd.toLong(), dir, upstream, protector, logger)
                 setUnderlying()
                 watchNetworks()
+                watchScreen()
 
                 MeshState.connected(overlay)
                 notify("Connected · $overlay")
@@ -862,7 +863,33 @@ class MeshVpnService : VpnService() {
         stop()
     }
 
+    /**
+     * The screen, for idle (ADR-092): off for five minutes with the mesh
+     * unused, the core goes quiet; on, it wakes at once. A receiver registered
+     * here, because Android no longer delivers these to the manifest.
+     */
+    private var screenReceiver: android.content.BroadcastReceiver? = null
+
+    private fun watchScreen() {
+        if (screenReceiver != null) return
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        runCatching { Mobile.setScreenOn(pm.isInteractive) }
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context, i: android.content.Intent) {
+                runCatching { Mobile.setScreenOn(i.action == android.content.Intent.ACTION_SCREEN_ON) }
+            }
+        }
+        val f = android.content.IntentFilter().apply {
+            addAction(android.content.Intent.ACTION_SCREEN_ON)
+            addAction(android.content.Intent.ACTION_SCREEN_OFF)
+        }
+        registerReceiver(r, f)
+        screenReceiver = r
+    }
+
     override fun onDestroy() {
+        screenReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenReceiver = null
         scope.cancel()
         unwatchNetworks()
         runCatching { Mobile.stop() }

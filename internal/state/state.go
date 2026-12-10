@@ -127,6 +127,10 @@ type Config struct {
 	// an inventory is worth something to somebody else.
 	AnnounceServices bool
 
+	// StayConnected keeps a phone's meshes awake with the screen off and
+	// nothing using them (ADR-092): no idle. Phones only; off by default.
+	StayConnected bool
+
 	// AnnounceBound tells this mesh's peers which ports are listening on this
 	// device's mesh address (ADR-026).
 	//
@@ -1130,6 +1134,8 @@ func parseConfig(text string) (Config, error) {
 			c.ListenPort = p
 		case "announce_services":
 			c.AnnounceServices = unquote(val) == "true"
+		case "stay_connected":
+			c.StayConnected = unquote(val) == "true"
 		case "announce_bound":
 			c.AnnounceBound = unquote(val) == "true"
 		case "announce_revocations":
@@ -1363,6 +1369,9 @@ func RenderConfig(c Config) (string, error) {
 	b.WriteString("# so their roster can show what the mesh offers. Off by default: a member\n")
 	b.WriteString("# can already find them by scanning, but the names carry intent, and a\n")
 	b.WriteString("# mesh shared with other people is where that matters.\n")
+	if c.StayConnected {
+		b.WriteString("stay_connected = \"true\"\n")
+	}
 	if c.AnnounceServices {
 		b.WriteString("announce_services = \"true\"\n")
 	} else {
