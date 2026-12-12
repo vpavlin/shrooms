@@ -291,7 +291,7 @@ _shrooms() {
                 issue)
                     COMPREPLY=($(compgen -W "--dir --state --config --mesh --name --life --serial --device --wg --seal --write --sign-with --external-signer" -- "$cur")) ;;
                 renew)
-                    COMPREPLY=($(compgen -W "--dir --mesh --socket --within --all --life --dry-run --sign-with --external-signer" -- "$cur")) ;;
+                    COMPREPLY=($(compgen -W "--dir --mesh --socket --within --all --lapsed --life --dry-run --sign-with --external-signer" -- "$cur")) ;;
                 revoke)
                     COMPREPLY=($(compgen -W "--dir --device --name --mesh --socket --serial --keep-for --publish --rotate --sign-with --external-signer" -- "$cur")) ;;
                 show)

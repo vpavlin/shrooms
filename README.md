@@ -1052,6 +1052,13 @@ asks a running node who is on the mesh, signs a fresh credential for everyone
 inside ten days of expiry, and hands them back to be delivered over the control
 plane. `--dry-run` lists who it would renew without signing anything.
 
+A device that comes back after its credential expired is refused by every
+peer, so it is not on the mesh for the sweep to find. The node still hears it
+announce, and lists it as lapsed: `shrooms admin renew --lapsed` renews it as
+well, while it is online. The plain sweep leaves it alone, because a revoked
+device looks the same once its revocation has been forgotten. Check the list
+before adding the flag.
+
 **You do not have to visit a device to know it is due.** Every node knows every
 member's expiry — it checks it on each announce — so `shrooms status` on any one
 of them lists every device on every mesh it is in whose membership ends within

@@ -43,6 +43,7 @@ type memberJSON struct {
 	SealPub   string `json:"seal_pub,omitempty"`
 	Name      string `json:"name"`
 	NotAfter  int64  `json:"not_after,omitempty"`
+	Lapsed    bool   `json:"lapsed,omitempty"`
 }
 
 func cmdAdminRenew(args []string) error {
@@ -54,6 +55,7 @@ func cmdAdminRenew(args []string) error {
 	sock := fs.String("socket", DefaultSocket, "control socket of the local daemon")
 	within := fs.Duration("within", renewWindow, "renew credentials expiring within this")
 	all := fs.Bool("all", false, "renew every member, however long they have left")
+	lapsed := fs.Bool("lapsed", false, "also renew devices that came back after their credential expired")
 	life := fs.Duration("life", cred.DefaultLife, "how long the new credentials last")
 	dry := fs.Bool("dry-run", false, "say what would be renewed and stop")
 	if err := fs.Parse(args); err != nil {
@@ -74,10 +76,18 @@ func cmdAdminRenew(args []string) error {
 	}
 
 	now := time.Now()
-	var renewed, skipped int
+	var renewed, skipped, lapsedLeft int
 	for _, mem := range members {
 		left := time.Unix(mem.NotAfter, 0).Sub(now)
 		switch {
+		case mem.Lapsed && !*lapsed:
+			// Left for --lapsed: once its revocation has been forgotten, a
+			// revoked device that still announces is listed here too.
+			fmt.Printf("  %-16s lapsed %s ago, not renewed\n", nameOf(mem), (-left).Round(time.Hour))
+			lapsedLeft++
+			continue
+		case mem.Lapsed:
+			fmt.Printf("  %-16s lapsed %s ago\n", nameOf(mem), (-left).Round(time.Hour))
 		case mem.NotAfter == 0:
 			// Never seen a credential from them: either they hold none, or
 			// they have not announced since this node started. Renewing is
@@ -136,6 +146,10 @@ func cmdAdminRenew(args []string) error {
 		fmt.Println("the same admin keys that admitted it. A device that is offline")
 		fmt.Println("now picks its own up from the next sweep, which is why renewal")
 		fmt.Printf("starts %s before expiry rather than on the day.\n", renewWindow)
+	}
+	if lapsedLeft > 0 {
+		fmt.Printf("\n%d lapsed and still announcing, not renewed. If each is a device you\n", lapsedLeft)
+		fmt.Println("still hold and have not revoked, add --lapsed while it is online.")
 	}
 	return nil
 }
