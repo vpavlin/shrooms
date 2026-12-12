@@ -115,6 +115,7 @@ func cardAdminHandlers(mux *http.ServeMux, pick func(string) adminTarget) {
 			Mesh    string `json:"mesh"`
 			WithinS int64  `json:"within_s"`
 			All     bool   `json:"all"`
+			Lapsed  bool   `json:"lapsed"`
 			LifeS   int64  `json:"life_s"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil && err != io.EOF {
@@ -153,6 +154,10 @@ func cardAdminHandlers(mux *http.ServeMux, pick func(string) adminTarget) {
 		now := time.Now()
 		out := []draft{}
 		for _, mem := range m.Members() {
+			// A lapsed device is drafted only on request (mesh/lapsed.go).
+			if mem.Lapsed && !in.Lapsed {
+				continue
+			}
 			if !in.All && !mem.NotAfter.IsZero() && mem.NotAfter.Sub(now) > within {
 				continue
 			}
