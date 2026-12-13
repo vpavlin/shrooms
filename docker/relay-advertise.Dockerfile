@@ -13,7 +13,7 @@
 #       1.1.1 predates the November service-discovery fixes (ADR-090).
 #   logosctl, fetched below from its release at a pinned checksum.
 
-FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
