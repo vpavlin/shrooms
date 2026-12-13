@@ -31,6 +31,46 @@ object AgentWatch {
     const val EVERY_MS = 15_000L
     /** With the screen off: a notification a minute late costs less than the radio woken four times a minute. */
     const val EVERY_MS_SCREEN_OFF = 60_000L
+    /** The longest a quiet watcher waits on Battery saver (ADR-093). */
+    const val QUIET_CAP_MS = 300_000L
+
+    /**
+     * How the watcher runs with the app closed (ADR-093).
+     * - LIVE: every 15 s, or every minute with the screen off, as before.
+     * - SAVER: the same while things change, and twice as long after every
+     *   round in which nothing did, up to five minutes. Each check wakes the
+     *   radio for seconds on mobile data, and over the mesh it wakes Shrooms'
+     *   tunnels too; most of a phone's day nothing changes.
+     * - OFF: no watcher and no permanent notification. Android may close the
+     *   app; news shows when it is opened.
+     */
+    enum class Background(val key: String, val title: String, val about: String) {
+        LIVE("live", "Live", "Checks every 15 s, every minute with the screen off. Quickest notifications, most battery."),
+        SAVER("saver", "Battery saver", "Checks less often while nothing happens, down to every 5 minutes; quick again after any change."),
+        OFF("off", "Off", "No background checks and no permanent notification. You see news when you open the app."),
+    }
+
+    fun background(ctx: Context): Background {
+        val k = ctx.getSharedPreferences("agents", Context.MODE_PRIVATE).getString("background", null)
+        return Background.values().firstOrNull { it.key == k } ?: Background.SAVER
+    }
+
+    /** Saves the choice and starts or stops the watcher to match. */
+    fun setBackground(ctx: Context, b: Background) {
+        ctx.getSharedPreferences("agents", Context.MODE_PRIVATE).edit().putString("background", b.key).apply()
+        val svc = Intent(ctx, AgentWatchService::class.java)
+        if (b == Background.OFF) ctx.stopService(svc) else ctx.startForegroundService(svc)
+    }
+
+    /**
+     * How long to wait before the next round, given how many rounds in a row
+     * changed nothing. Pure, for the tests.
+     */
+    fun nextDelay(mode: Background, screenOn: Boolean, quietRounds: Int): Long {
+        val base = if (screenOn) EVERY_MS else EVERY_MS_SCREEN_OFF
+        if (mode != Background.SAVER || quietRounds <= 0) return base
+        return (base shl quietRounds.coerceAtMost(8)).coerceAtMost(QUIET_CAP_MS)
+    }
 
     /**
      * The machines to ask in one round: one address per machine, the one that
@@ -137,10 +177,15 @@ class AgentWatcher(private val ctx: Context) {
     private val lastGood = mutableMapOf<String, String>() // machine -> address that answered
     private val misses = mutableMapOf<String, Int>()
     private var round = 0L
+    private var quiet = 0
+    private var screenWasOn = true
 
     suspend fun run() {
         ensureChannel(ctx)
         while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+            val mode = AgentWatch.background(ctx)
+            if (mode == AgentWatch.Background.OFF) return
+            var changed = false
             // What was written while a machine was unreachable goes as soon
             // as it is back, app open or not.
             runCatching { Outbox.flush(ctx) }
@@ -159,6 +204,8 @@ class AgentWatcher(private val ctx: Context) {
                     val key = "${h.address}/${s.name}"
                     val before = seen[key]
                     val said = AgentWatch.change(before, s)
+                    if (before != null && (before.lastSeq != s.lastSeq || before.state != s.state ||
+                            before.held != s.taskRequests.size || before.stalled != s.tasksStalled)) changed = true
                     seen[key] = AgentWatch.Seen(s.state, s.lastSeq, s.turns, s.tasksStalled, s.taskRequests.size)
                     if (said != null && AgentWatch.visible != key) notify(h, s, said)
                     if (AgentWatch.visible == key) Unread.seen(ctx, h.name, s.name, s.turns)
@@ -174,7 +221,11 @@ class AgentWatcher(private val ctx: Context) {
                 }
             }
             val screenOn = (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
-            delay(if (screenOn) AgentWatch.EVERY_MS else AgentWatch.EVERY_MS_SCREEN_OFF)
+            // Back to quick after any change, and when the screen comes on:
+            // someone is looking.
+            quiet = if (changed || (screenOn && !screenWasOn)) 0 else quiet + 1
+            screenWasOn = screenOn
+            delay(AgentWatch.nextDelay(mode, screenOn, quiet))
         }
     }
 
@@ -238,7 +289,8 @@ class AgentWatchService : Service() {
         }
         if (!started) {
             started = true
-            scope.launch { AgentWatcher(this@AgentWatchService).run() }
+            // The watcher returns when background updates are turned off.
+            scope.launch { AgentWatcher(this@AgentWatchService).run(); stopSelf() }
         }
         return START_STICKY
     }

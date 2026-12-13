@@ -137,8 +137,10 @@ class MainActivity : ComponentActivity() {
             // to look for agents on, since this app is no mesh client itself.
             intent?.getStringExtra(EXTRA_PEERS)?.let { AgentHosts.savePeers(this, it) }
             // Notifications need something running, and this app has no VPN
-            // service to host them.
-            startForegroundService(Intent(this, AgentWatchService::class.java))
+            // service to host them; none when background updates are off (ADR-093).
+            if (AgentWatch.background(this) != AgentWatch.Background.OFF) {
+                startForegroundService(Intent(this, AgentWatchService::class.java))
+            }
             openAgent.value = agentFrom(intent)
             setContent {
                 LogosTheme {

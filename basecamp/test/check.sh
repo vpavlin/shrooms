@@ -89,8 +89,11 @@ run() {
     # +02:00 and the checks read them as a clock shows them, so on CI's UTC
     # "runs out 13:40" read 11:40 and failed (2026-10-08). A POSIX rule, not
     # a zone name: nix's Qt finds no zone database and falls back to UTC.
+    # And bounded: a harness that stops before quitting (a timer chain broken
+    # by a slow runner) held a CI job for its full six hours on 2026-12-09,
+    # instead of failing on the checks below within minutes.
     TZ='CET-1CEST,M3.5.0,M10.5.0/3' QT_QPA_PLATFORM=offscreen QT_ASSUME_STDERR_HAS_CONSOLE=1 \
-    QML_IMPORT_PATH="$QMLDIR" QML2_IMPORT_PATH="$QMLDIR" "$@" 2>&1 || true
+    QML_IMPORT_PATH="$QMLDIR" QML2_IMPORT_PATH="$QMLDIR" timeout "${QML_TIMEOUT:-300}" "$@" 2>&1 || true
 }
 
 echo "==> reads a status file sitting beside the view (the Basecamp case)"
@@ -226,6 +229,7 @@ fi
 expect "AIPAGE state=ask pick=sealed host=" "an app's request did not open the page, or the sealed agent is not the default"
 expect "AISESSION r1 true shrooms_agents_core ai-session/1 sid-1 standard opened=new|true|fileverse state=|END" "an ai.session is not answered with this module's core and the contract, on a new sealed agent"
 expect "AIASK r2 true Three bullets. standard turn={\"message\":\"Summarise it\",\"document\":\"The doc\"} closed=sid-2 state=|END" "an ai.ask is not one turn with its content as the document, answered with the final text, its session closed"
+expect "INACTIVE=notes LISTED=shrooms" "a session idle for days is not listed apart, or a waiting one is (ADR-093)"
 expect "HOSTS=1 SESSIONS=2 ENTRIES=2 MESHES=home,office" "the agents were not listed, or a machine on two meshes is not one machine on both (it showed on whichever answered first)"
 # The tasks panel's rows: grouped Needs you / Working / Stalled / Done unacked, with the
 # acked one gone, the ages right, and each row carrying what a person needs to judge it.
