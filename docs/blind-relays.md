@@ -608,6 +608,21 @@ device would, advertises it only while that works, and serves its own numbers
 on `/status`. Only open relays advertise; a device that found a token relay
 would have no token.
 
+On a device, lookups are off until it is given a Logos Core session to run
+them in: `relay_discovery_logosctl` (the logosctl binary) and
+`relay_discovery_module` (the `libp2p_module` .lgx, the same pinned build the
+advertiser uses). The daemon starts that session for itself. A device without
+one, such as a phone or a daemon in a container, still uses the relays its
+peers found. `relay_discover`, for the whole node or in a `[mesh.NAME]`
+section, says when to use what was found:
+- empty (the default): only when nothing else gives this device a relay;
+- `"only"`: on that mesh, discovered relays and nothing else, for testing
+  discovery where other paths exist;
+- `"off"`: never.
+
+`shrooms status` shows the relay this device is reached through, the relays
+its peers named, and how the lookups are going.
+
 Lookups for a service with few advertisers mostly fail today
 (logos-libp2p-module#136), so devices treat discovery as a background search
 and share what they find with their mesh. More relays, run by more people, is
