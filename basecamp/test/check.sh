@@ -89,8 +89,11 @@ run() {
     # +02:00 and the checks read them as a clock shows them, so on CI's UTC
     # "runs out 13:40" read 11:40 and failed (2026-10-08). A POSIX rule, not
     # a zone name: nix's Qt finds no zone database and falls back to UTC.
+    # And bounded: a harness that stops before quitting (a timer chain broken
+    # by a slow runner) held a CI job for its full six hours on 2026-12-09,
+    # instead of failing on the checks below within minutes.
     TZ='CET-1CEST,M3.5.0,M10.5.0/3' QT_QPA_PLATFORM=offscreen QT_ASSUME_STDERR_HAS_CONSOLE=1 \
-    QML_IMPORT_PATH="$QMLDIR" QML2_IMPORT_PATH="$QMLDIR" "$@" 2>&1 || true
+    QML_IMPORT_PATH="$QMLDIR" QML2_IMPORT_PATH="$QMLDIR" timeout "${QML_TIMEOUT:-300}" "$@" 2>&1 || true
 }
 
 echo "==> reads a status file sitting beside the view (the Basecamp case)"

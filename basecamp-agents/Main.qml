@@ -2239,7 +2239,13 @@ Item {
         var t = epoch(s.last_time)
         return t > 0 && nowMs - t > (limitMs || inactiveMs)
     }
-    function listed(h) { return (h.sessions || []).filter(function(x) { return !x.starred && !isInactive(x) }) }
+    // From the inactive list rather than from the clock: a group whose names
+    // depended on nowMs re-read them on every round, and the list lost its
+    // scroll position on a refresh (the harness's HOSTSCROLL, 2026-12-13).
+    function listed(h) {
+        var gone = root.inactiveByKey, k = hostKey(h) + "\t"
+        return (h.sessions || []).filter(function(x) { return !x.starred && !gone[k + x.name] })
+    }
     readonly property var inactiveSessions: {
         var out = []
         for (var i = 0; i < shownHosts.length; i++) {
