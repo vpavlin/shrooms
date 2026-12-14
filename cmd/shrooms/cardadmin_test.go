@@ -48,6 +48,7 @@ func TestTheGroupRenewsAndRevokesOnlyWithACard(t *testing.T) {
 	f := &fakeTarget{auth: auth, members: []mesh.Member{
 		{DevicePub: k, WGPub: k, SealPub: k, Name: "due", NotAfter: now.Add(3 * 24 * time.Hour)},
 		{DevicePub: bytes.Repeat([]byte{2}, 32), WGPub: k, Name: "fine", NotAfter: now.Add(25 * 24 * time.Hour)},
+		{DevicePub: bytes.Repeat([]byte{4}, 32), WGPub: k, Name: "back", NotAfter: now.Add(-3 * 24 * time.Hour), Lapsed: true},
 	}}
 	mux := http.NewServeMux()
 	cardAdminHandlers(mux, func(string) adminTarget { return f })
@@ -58,6 +59,15 @@ func TestTheGroupRenewsAndRevokesOnlyWithACard(t *testing.T) {
 	mux.ServeHTTP(w, identified("POST", "/renew/draft", strings.NewReader(`{}`)))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"name":"due"`) || strings.Contains(w.Body.String(), `"fine"`) {
 		t.Fatalf("renew drafts: %d %s", w.Code, w.Body)
+	}
+	// A lapsed device is drafted only when asked for.
+	if strings.Contains(w.Body.String(), `"back"`) {
+		t.Fatalf("a lapsed device was drafted without being asked for: %s", w.Body)
+	}
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, identified("POST", "/renew/draft", strings.NewReader(`{"lapsed":true}`)))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"name":"back"`) {
+		t.Fatalf("renew drafts with lapsed: %d %s", w.Code, w.Body)
 	}
 
 	// The readAdminBody gate, as /grant uses it.

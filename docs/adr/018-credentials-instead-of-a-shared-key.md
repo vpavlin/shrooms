@@ -170,6 +170,27 @@ A device receiving its own keeps whichever credential lasts longer — a sweep m
 reissue while an older one is still in flight — and announces immediately, so
 peers stop checking against the credential it has replaced.
 
+**A device that returns after its expiry is renewed only on request.** Its
+announces are refused before the roster, and the roster was all the sweep
+asked about, so the sweep could never see the device that needed it most: a
+phone back from a month away stayed off the mesh while `admin renew` renewed
+the admin's own node and reported nobody else. A node now keeps such a device
+on a separate list, off the data plane: one whose credential this mesh signed,
+names the keys that signed the announce, is not revoked, and fails only on its
+date. Status shows it as expired, and `shrooms admin renew --lapsed` renews it.
+
+The flag is there because of how revocations are forgotten. A revocation is
+dropped once the credentials it withdrew have expired (`admin revoke
+--keep-for`, by default a day past the credential life), and from then
+on a revoked device that keeps announcing is indistinguishable from a lapsed
+one. A sweep that renewed lapsed devices by default would walk it back on a
+day after its expiry. So the plain sweep lists them and renews none, and
+`--keep-for 0` remains the way to make a revocation outlast this.
+
+The list is held in memory, bounded, and drops a device not heard for
+`ForgetAfter`. Delivery is unchanged, so the device has to be online when the
+sweep runs.
+
 **What is deliberately not built is renewal with nobody present.** That needs a
 signing key that is online, which is a different security posture from an admin
 key used a handful of times a year, and it is the thing a Keycard

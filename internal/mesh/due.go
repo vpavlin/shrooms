@@ -43,13 +43,18 @@ func DueAmong(label string, members []Member, now time.Time) []Due {
 		if m.NotAfter.IsZero() || m.NotAfter.Sub(now) > DueWithin {
 			continue
 		}
+		fix := "shrooms admin renew --mesh " + label
+		if m.Lapsed {
+			// The plain sweep leaves a lapsed device alone (lapsed.go).
+			fix += " --lapsed"
+		}
 		out = append(out, Due{
 			Mesh:     label,
 			Name:     m.Name,
 			Self:     i == 0,
 			NotAfter: m.NotAfter,
 			Expired:  !now.Before(m.NotAfter),
-			Fix:      "shrooms admin renew --mesh " + label,
+			Fix:      fix,
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].NotAfter.Before(out[j].NotAfter) })

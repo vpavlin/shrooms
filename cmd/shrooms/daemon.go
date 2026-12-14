@@ -2267,6 +2267,7 @@ func serveControl(ctx context.Context, log *slog.Logger, path string, instances 
 			SealPub   string `json:"seal_pub,omitempty"`
 			Name      string `json:"name"`
 			NotAfter  int64  `json:"not_after,omitempty"`
+			Lapsed    bool   `json:"lapsed,omitempty"`
 		}
 		target := pickMesh(r.URL.Query().Get("mesh"))
 		if target == nil {
@@ -2284,6 +2285,7 @@ func serveControl(ctx context.Context, log *slog.Logger, path string, instances 
 				WGPub:     hex.EncodeToString(mem.WGPub),
 				SealPub:   hex.EncodeToString(mem.SealPub),
 				Name:      mem.Name,
+				Lapsed:    mem.Lapsed,
 			}
 			if !mem.NotAfter.IsZero() {
 				e.NotAfter = mem.NotAfter.Unix()
