@@ -305,8 +305,8 @@ func cmdJoinInvite(token string, args []string) error {
 	fs := flag.NewFlagSet("join", flag.ExitOnError)
 	cfgPath, stateDir := commonFlags(fs)
 	sock := fs.String("socket", DefaultSocket, "control socket of the local daemon")
-	name := fs.String("name", "", "device name (default: hostname)")
-	port := fs.Uint("port", 51820, "UDP listen port")
+	name := fs.String("name", "", "device name (default: prepared config's, else hostname)")
+	port := fs.Uint("port", 51820, "UDP listen port (default: prepared config's, else 51820)")
 	advertise := fs.String("advertise", "", "public endpoint, only if it is not on a local interface")
 	relay := fs.Bool("relay", false, "forward traffic for peers that cannot reach each other")
 	timeout := fs.Duration("timeout", 2*time.Minute, "how long to wait for the inviter to answer")
@@ -321,20 +321,28 @@ func cmdJoinInvite(token string, args []string) error {
 		return err
 	}
 
-	// Whether --port was TYPED, not what it holds: its default is the port the
-	// first mesh listens on, so passing it through unconditionally would pin
-	// every additional mesh to a socket that is already taken. Asked of the
-	// flag set rather than compared against 51820, because somebody asking for
-	// 51820 explicitly means it.
-	portGiven := false
+	// Whether --port and --relay were TYPED, not what they hold: --port's
+	// default is 51820 (which would pin additional meshes to a taken socket or
+	// overwrite a prepared port), and --relay's default is false (which would
+	// silently turn off a prepared relay unless we distinguish untyped from
+	// --relay=false).
+	portGiven, relayGiven := false, false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "port" {
+		switch f.Name {
+		case "port":
 			portGiven = true
+		case "relay":
+			relayGiven = true
 		}
 	})
 	pinPort := uint16(0)
 	if portGiven {
 		pinPort = uint16(*port)
+	}
+	var relayOpt *bool
+	if relayGiven {
+		v := *relay
+		relayOpt = &v
 	}
 
 	// Checked before anything is exchanged. A name that cannot be a label is
@@ -374,7 +382,10 @@ func cmdJoinInvite(token string, args []string) error {
 				"to join a second one beside it, give it a name: " +
 				"shrooms join <TOKEN> --mesh <name>")
 		case err == nil:
-			return joinViaDaemon(*sock, token, deviceName, *label, uint16(*port), *advertise, *relay, *timeout)
+			// Name, port and relay only as typed: untyped, the waiting daemon
+			// keeps what `prepare` wrote. Sending defaults overwrote a prepared
+			// --name, --port or --relay.
+			return joinViaDaemon(*sock, token, *name, *label, pinPort, *advertise, relayOpt, *timeout)
 		default:
 			// Said out loud. This used to fall through in silence, and the
 			// only symptom was a join that succeeded while the daemon carried
@@ -658,14 +669,22 @@ func joinAnotherViaDaemon(sock, token, name, label string, relay bool,
 }
 
 // joinViaDaemon hands the token to a daemon that is waiting for a mesh.
-func joinViaDaemon(sock, token, name, label string, port uint16, advertise string, relay bool, timeout time.Duration) error {
-	fmt.Printf("Asking to join as %q, via the daemon...\n", name)
+func joinViaDaemon(sock, token, name, label string, port uint16, advertise string, relay *bool, timeout time.Duration) error {
+	if name != "" {
+		fmt.Printf("Asking to join as %q, via the daemon...\n", name)
+	} else {
+		fmt.Println("Asking to join via the daemon, under the name this machine's config gives...")
+	}
 
-	body, _ := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"token": token, "name": name, "port": port, "mesh": label,
-		"advertise": advertise, "relay": relay,
-		"wait_s": int(timeout.Seconds()),
-	})
+		"advertise": advertise,
+		"wait_s":    int(timeout.Seconds()),
+	}
+	if relay != nil {
+		payload["relay"] = *relay
+	}
+	body, _ := json.Marshal(payload)
 	client := socketClient(sock, timeout+time.Minute)
 	resp, err := client.Post("http://unix/join", "application/json", bytes.NewReader(body))
 	if err != nil {
