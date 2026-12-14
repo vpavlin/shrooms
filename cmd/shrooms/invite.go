@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/vpavlin/shrooms/internal/cred"
 	"github.com/vpavlin/shrooms/internal/identity"
 	"github.com/vpavlin/shrooms/internal/invite"
@@ -783,7 +785,7 @@ func hushStdout() (io.Writer, func(), error) {
 		null.Close()
 		return nil, nil, err
 	}
-	if err := syscall.Dup3(int(null.Fd()), fd, 0); err != nil {
+	if err := unix.Dup2(int(null.Fd()), fd); err != nil {
 		syscall.Close(saved)
 		null.Close()
 		return nil, nil, err
@@ -793,7 +795,7 @@ func hushStdout() (io.Writer, func(), error) {
 	var once sync.Once
 	return real, func() {
 		once.Do(func() {
-			syscall.Dup3(saved, fd, 0)
+			_ = unix.Dup2(saved, fd)
 			syscall.Close(saved)
 			null.Close()
 		})

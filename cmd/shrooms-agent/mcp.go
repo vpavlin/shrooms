@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/vpavlin/shrooms/internal/agent"
 )
 
 const mcpInstructions = "The agents on this shrooms mesh: other machines' coding-agent sessions, " +
@@ -331,7 +333,7 @@ func (c a2aClient) call(tool string, a mcpArgs) (string, error) {
 }
 
 func mcpMain(args []string) error {
-	sock := "/run/shrooms/shrooms.sock"
+	sock := agent.DefaultDaemonSocket
 	// The agent that starts a session says which daemon and which agent the
 	// tools belong to (--socket, --agent-socket).
 	for i := 0; i+1 < len(args); i += 2 {

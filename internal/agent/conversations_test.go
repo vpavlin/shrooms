@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -124,6 +125,9 @@ func TestTerminalClaudeIsToldFromAnAgentsOwn(t *testing.T) {
 // A real process named claude, in a directory: found, matched to its
 // conversation by that directory, and stopped — and nothing else is.
 func TestATerminalIsFoundAndStopped(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("terminal process discovery reads Linux /proc")
+	}
 	// This test binary, run as "claude": it sits there (FAKE_TERMINAL). Not
 	// a copy of sleep, which is a multi-call binary on some systems and will
 	// not run under another name.
