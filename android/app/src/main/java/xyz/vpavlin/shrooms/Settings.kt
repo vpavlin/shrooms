@@ -56,6 +56,7 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(28.dp))
         ModeSetting(dir, connected = connected)
+        IdleSetting(dir)
 
         // Above the blind relay, because it is the one somebody goes looking
         // for. "Where do I find this keycard screen? I see 'invite a device',
@@ -257,6 +258,29 @@ private fun ModeSetting(dir: String, connected: Boolean) {
                 color = Palette.Ash,
             )
         }
+    }
+}
+
+/**
+ * Idle (ADR-092): with the screen off for five minutes and nothing using the
+ * mesh, the phone stops its keepalives, probing and frequent announces, which
+ * were what kept the radio awake. On by default; "Stay connected" turns it off.
+ * Applies at once.
+ */
+@Composable
+private fun IdleSetting(dir: String) {
+    var stay by remember { mutableStateOf(runCatching { Mobile.stayConnected(dir) }.getOrDefault(false)) }
+    Column(Modifier.padding(horizontal = 24.dp)) {
+        Spacer(Modifier.height(16.dp))
+        ToggleRow(
+            title = if (stay) "Stay connected" else "Save battery when idle",
+            detail = if (stay) "always reachable, uses more battery"
+                else "quiet after 5 min with the screen off; wakes on use",
+            checked = !stay,
+            onChange = { save ->
+                runCatching { Mobile.setStayConnected(dir, !save) }.onSuccess { stay = !save }
+            },
+        )
     }
 }
 
