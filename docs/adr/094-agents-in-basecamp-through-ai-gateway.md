@@ -2,8 +2,10 @@
 
 **Status:** proposed 2026-12-15 by the owner: "can you do what we talked about:
 making Shrooms Agents use it and start an agent through Basecamp directly",
-once AI Gateway's next version is out (atlas/whisperbox is building it). Not
-built.
+once AI Gateway's next version is out (atlas/whisperbox is building it).
+Step 2a built 2026-12-15: AI Gateway as the agent's upstream `basecamp`, set
+over the agent's socket (`PUT /v1/llm/basecamp`), and pi's provider of that
+name in a cage. Not yet run against a real AI Gateway.
 
 ## Context
 
