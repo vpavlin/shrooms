@@ -627,3 +627,37 @@ func (Pi) GatewayFiles(bool) map[string]string {
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	return map[string]string{path: string(b)}
 }
+
+// WithBasecamp adds AI Gateway (ADR-094) to pi's models.json in the cage, as
+// the provider "basecamp": OpenAI's API through the gateway's upstream, a
+// dummy key, and the models the gateway offered when it was set. A model is
+// then "basecamp/<id>", where an id is the gateway's own, "connector/model".
+func (Pi) WithBasecamp(files map[string]string, models []GatewayModel) map[string]string {
+	path := filepath.Join(piAgentDir(), "models.json")
+	cfg := map[string]any{}
+	if b, ok := files[path]; ok {
+		json.Unmarshal([]byte(b), &cfg)
+	}
+	providers, _ := cfg["providers"].(map[string]any)
+	if providers == nil {
+		providers = map[string]any{}
+	}
+	var ms []map[string]any
+	for _, m := range models {
+		ms = append(ms, map[string]any{"id": m.ID})
+	}
+	providers[BasecampUpstream] = map[string]any{
+		"baseUrl": GatewayBase(BasecampUpstream) + "/v1",
+		"api":     "openai-completions",
+		"apiKey":  GatewayKey,
+		"models":  ms,
+	}
+	cfg["providers"] = providers
+	b, _ := json.MarshalIndent(cfg, "", "  ")
+	out := map[string]string{}
+	for k, v := range files {
+		out[k] = v
+	}
+	out[path] = string(b)
+	return out
+}
