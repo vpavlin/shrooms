@@ -103,7 +103,17 @@ func newCage(asked *Cage, session string) *Cage {
 // Without it pasta copies the addresses and routes of one of the machine's
 // interfaces — a mesh's, on a machine with no IPv6 default route — and the
 // other meshes, and this machine's own agent on that one, are not reachable.
-const cageNetwork = "pasta:-a,fd5e:ca9e:1::2,-g,fd5e:ca9e:1::1"
+//
+// IPv4 is named too. With only the IPv6 address given, pasta on k11 (pasta
+// 2026-10-02) gave the cage no IPv4 at all. The laptop's copied the machine's.
+// On a machine with no global IPv6, which is most of them, a cage was then
+// offline: no route to anything, and the resolver podman hands it is IPv4
+// (2026-12-15, k11/main, after caged-lab's "verified" links turned out never
+// to have been fetched). 10.0.2.0/24 is slirp's old default; pasta translates
+// at the socket level, so the address only has to be the cage's own. A
+// sealed cage's rules refuse 10/8 as a destination, which the gateway never
+// is for traffic leaving the machine.
+const cageNetwork = "pasta:-a,fd5e:ca9e:1::2,-g,fd5e:ca9e:1::1,-a,10.0.2.15,-n,24,-g,10.0.2.2"
 
 // Cages is what this machine makes cages with.
 type Cages struct {

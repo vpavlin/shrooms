@@ -38,10 +38,11 @@ const CageProxyDir = "/run/shrooms-agent"
 
 // proxyLabel marks a container with how it was made; one of an older
 // generation is made again on its next start. 1: with its socket to its
-// agent (ADR-044). 2: without the shrooms daemon's control socket.
+// agent (ADR-044). 2: without the shrooms daemon's control socket. 3: with
+// an IPv4 address of its own (cageNetwork).
 const (
 	proxyLabel     = "xyz.vpavlin.shrooms.proxy"
-	cageGeneration = "2"
+	cageGeneration = "3"
 	// sealedLabel marks a sealed cage with how it was sealed; 1: without
 	// user namespaces (seccomp); 2: public resolvers only (sealedDNSArgs);
 	// 3: its socket's directory read-only.
