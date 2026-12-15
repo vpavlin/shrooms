@@ -150,6 +150,15 @@ func (s *Store) Send(req Request) (Clip, error) {
 	}
 	s.mu.Lock()
 	s.sent = append(s.sent, c)
+	// A new clip goes to its recipients now, past any backoff. The backoff
+	// was earned by an earlier clip, and it ends only when the recipient is
+	// seen coming online anew. An app updated on the phone never looks
+	// offline long enough to reset it. So after the update that brought the phone its
+	// clipboard, clips to it still waited out a five-minute backoff
+	// (2026-12-15).
+	for _, n := range names {
+		delete(s.retry, mesh+"/"+n)
+	}
 	s.pruneLocked()
 	s.saveLocked()
 	s.mu.Unlock()

@@ -46,7 +46,10 @@ refused. Nothing goes over Waku.
 and tries each recipient that is online, at once and every 15 seconds, and as
 soon as a recipient comes online. A recipient that is online but does not
 answer (a host firewall in the way, say) is tried again after 30 seconds,
-doubling to every 5 minutes, until it comes online anew. A clip lives a day by default (`--ttl`, at
+doubling to every 5 minutes, until it comes online anew or a new clip is
+sent to it: sending is someone trying now (amended 2026-12-15; an app update
+on the phone never looked like going offline, and clips sent after it waited
+out the backoff that the old version had earned). A clip lives a day by default (`--ttl`, at
 most a week); the recipient keeps it no longer than that, and no longer than a
 week whatever the sender asks. Each side keeps the last 50.
 
