@@ -2348,8 +2348,40 @@ Item {
                 if (ms[j] && ms[j] !== "<synthetic>" && !seen[ms[j]]) { seen[ms[j]] = true; out.push(ms[j]) }
         }
         out.sort()
+        // A pi session on this machine can run on AI Gateway's models
+        // (ADR-094): "basecamp/<connector>/<model>", offered first.
+        root.gatewayNote = ""
+        root.gatewayOffered = (i.harness === "pi") && root.isHere(agentOpen)
+        if (root.gatewayOffered) {
+            var g = unwrap(callCore("aiGateway", []))
+            root.gatewaySet = !!(g && g.set)
+            var gm = g && g.models ? g.models : []
+            for (var n = gm.length - 1; n >= 0; n--) {
+                var id = "basecamp/" + gm[n].id
+                if (!seen[id]) { seen[id] = true; out.unshift(id) }
+            }
+        }
         root.modelsSeen = out
         modelDialog.open()
+    }
+    property bool gatewayOffered: false
+    property bool gatewaySet: false
+    property string gatewayNote: ""
+    // Asks AI Gateway for this app's endpoint and hands it to the agent. The
+    // first time, AI Gateway asks the person to allow it in its own view.
+    function connectGateway() {
+        var r = unwrap(callCore("aiGatewayConnect", []))
+        if (r && r.set) {
+            root.gatewaySet = true
+            root.gatewayNote = "AI Gateway connected: " + (r.models ? r.models.length : 0) + " models"
+            askModel()
+            return
+        }
+        var code = r ? (r.code || r.error || "") : ""
+        root.gatewayNote = code === "needs_approval" ? "Allow Shrooms Agents in AI Gateway (its banner), then connect again."
+                         : code === "denied" ? "AI Gateway was told not to serve Shrooms Agents: change it in AI Gateway, Settings, Apps."
+                         : code === "endpoint_off" || code === "starting" ? "AI Gateway's endpoint is starting or off: try again in a moment."
+                         : "Not connected: " + (r ? (r.error || r.detail || code) : "no answer from the core")
     }
     function setModelOpenSession(model) {
         if (!agentOpen) return false
@@ -3782,6 +3814,19 @@ Item {
                         Rectangle { anchors.fill: parent; z: -1; radius: root.sz(10); color: "transparent"; border.color: cLine }
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: modelField.text = mchip.modelData }
                     }
+                }
+            }
+            RowLayout {
+                visible: root.gatewayOffered
+                Layout.fillWidth: true
+                spacing: root.sz(12)
+                Lnk { visible: !root.gatewaySet; text: "CONNECT AI GATEWAY"; base: cSky; font.pixelSize: root.fs(11)
+                      onClicked: root.connectGateway() }
+                Text {
+                    Layout.fillWidth: true; wrapMode: Text.Wrap
+                    text: root.gatewayNote || (root.gatewaySet ? "basecamp/… models go through AI Gateway, on the route it picks; the cage never holds its token."
+                                                               : "Run this session on models from AI Gateway.")
+                    color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
                 }
             }
             Text {

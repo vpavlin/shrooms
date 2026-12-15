@@ -49,6 +49,25 @@ public:
     std::string agentPeers();
 
     /**
+     * @brief AI Gateway as a model upstream of this machine's agent (ADR-094):
+     * {"set":false} or {"set":true, "base", "models":[{"id"}], "since"}, from
+     * the agent; never the token.
+     */
+    std::string aiGateway();
+
+    /**
+     * @brief Asks AI Gateway for this app's own local endpoint and hands it to
+     * the agent, so caged sessions can use its models. Answers as aiGateway,
+     * or {"ok":false, "code", "error"} as AI Gateway does: "needs_approval"
+     * means the person approves it in AI Gateway's view, then this is called
+     * again.
+     */
+    std::string aiGatewayConnect();
+
+    /** @brief Makes the agent forget AI Gateway: {"set":false}, or an error. */
+    std::string aiGatewayDisconnect();
+
+    /**
      * @brief Starts looking for agents (docs/agents.md) among the given peers,
      * in the background, and returns what has been found so far.
      *

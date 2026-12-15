@@ -3,9 +3,24 @@
 **Status:** proposed 2026-12-15 by the owner: "can you do what we talked about:
 making Shrooms Agents use it and start an agent through Basecamp directly",
 once AI Gateway's next version is out (atlas/whisperbox is building it).
-Step 2a built 2026-12-15: AI Gateway as the agent's upstream `basecamp`, set
-over the agent's socket (`PUT /v1/llm/basecamp`), and pi's provider of that
-name in a cage. Not yet run against a real AI Gateway.
+Steps 2a and 2b built 2026-12-15 and run end to end the night of 15-16
+December, in a Basecamp 0.4.2 of its own (Xvfb), with AI Gateway core 0.2.13:
+the Agents view's model dialog asked AI Gateway for this app's endpoint, AI
+Gateway's banner asked the person to allow `shrooms_agents_core`, and once
+allowed the agent held its token; a caged pi session on
+`basecamp/custom/ThinkingCap-Qwen4-35B-A3B-GGUF-Q4_K_M` (k11's, through a
+custom connector) ran `uname -a; date` into a file, read it back and
+answered: 3 model calls, 7,681 tokens in and 233 out, 21 s in all, 6.7 s to
+the first token. AI Gateway counted the 3 requests against the app.
+
+How it is built: the core calls `ai_gateway_core.localEndpoint(reason)` by
+name (`modules().dynamic`), with AI Gateway an *optional* dependency.
+Basecamp 0.4's access policy refuses a call to a module a core does not
+declare, and the builder takes an optional dependency only with its
+contract, from a flake input of the module's name (pinned to AI Gateway
+0.2.13). So both Agents packages moved to logos-module-builder 0.4.0
+(`c1572d8`), AI Gateway's own: the one before (`9d3b7cc`) has no
+`dynamic()`. That builder also wants a 256x256 icon.
 
 ## Context
 
