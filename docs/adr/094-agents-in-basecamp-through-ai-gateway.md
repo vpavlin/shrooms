@@ -1,0 +1,86 @@
+# 094. Agents started from Basecamp, on models through AI Gateway
+
+**Status:** proposed 2026-12-15 by the owner: "can you do what we talked about:
+making Shrooms Agents use it and start an agent through Basecamp directly",
+once AI Gateway's next version is out (atlas/whisperbox is building it). Not
+built.
+
+## Context
+
+AI Gateway (github.com/vpavlin/ai-gateway-basecamp, atlas/whisperbox) is
+Basecamp's way to models: connectors for local runtimes, keyed providers,
+Private AI (an attested TEE, end to end encrypted, over Tor) and Routstr,
+paid from the Cashu wallet with grants the user approves. Shrooms Agents
+already answers Basecamp's AI intents beside it (ADR-084), but its agents
+get their models elsewhere, and running one needs the agent installed on
+the machine.
+
+The owner's aim is a person who installs only Basecamp, sets up AI Gateway
+and its wallet, then opens Shrooms Agents and starts a session that runs an
+agent, caged, on the models AI Gateway routes to, with nothing else to
+install. Agents' view already does the chat a gateway alone lacks (streaming,
+tools, files, sessions), so no second chat gets built.
+
+What exists for it (2026-12-15):
+- AI Gateway serves an OpenAI-compatible endpoint, off by default, on
+  127.0.0.1:11500 with a bearer token: `/v1/models` and
+  `/v1/chat/completions`, streamed. No Anthropic API, so Claude Code cannot
+  use it; pi and OpenCode can.
+- Cages already get their models through the agent and hold no keys
+  (ADR-059): the agent forwards `/llm/<upstream>/` and adds the credentials.
+- The agent runs alone, without Shrooms or a mesh (ADR-056).
+
+What does not:
+- A request with tools is answered whole even when it asks to stream, and
+  harnesses send tools and stream on every step.
+- Private AI and Routstr refuse tools: the tool definitions would travel
+  unencrypted on Private AI, and Routstr's are not built.
+- A cage is rootless podman and an 848 MB image built on the machine. Neither
+  podman nor the image comes with a desktop as installed.
+
+## Decision (proposed)
+
+1. **AI Gateway is one more upstream of the agent (ADR-059).** It is named
+   `basecamp`, and its base URL and token are those of the local endpoint.
+   `shrooms_agents_core` fetches them from `ai_gateway_core` by callModule
+   and hands them to the agent, so the user never copies the token. The
+   token stays with the agent, as every upstream's key does.
+2. **A session in Basecamp can choose it.** "+ session" offers models from
+   AI Gateway's `/v1/models` that do tool calling (the gateway says which,
+   per model). The harness is pi, or OpenCode, which speak the OpenAI API.
+   Their privacy is reported as the gateway reports the route's (ADR-084's
+   honesty rule).
+3. **The cage reaches nothing but the gateway**: no internet and no files of
+   the machine. Nothing leaves the machine except through the route the
+   person chose, and the gateway does not route below the privacy floor
+   asked. Web search is there only where the route provides it.
+4. **Started from Basecamp.** The agent binary ships inside the Agents
+   package, and Basecamp starts it when the module loads (it runs alone on
+   its socket, ADR-056). Its sessions then live while Basecamp runs. Running
+   it as a service of its own stays the step up, as Shrooms is.
+5. **The cage without podman** is a later step, built only if steps 1–3
+   prove worth it: bubblewrap and Landlock on Linux, with the harness as a
+   single downloaded binary. Until then a machine without podman gets no
+   cage, and is told so.
+
+## Order
+
+1. AI Gateway's next version (atlas/whisperbox): tool calls answered as a
+   stream when one is asked for; tools on Private AI (encrypted) and on
+   Routstr; and the endpoint's address and token readable by another core.
+2. The `basecamp` upstream and the session choice (1–3), measured on the
+   owner's laptop with podman: calls, tokens, time and cost of a real agent
+   turn on each route. That decides whether the private routes are usable
+   for agents at all.
+3. The agent inside the package (4).
+4. The podman-free cage (5).
+
+## Consequences
+
+- One chat for agents in Basecamp, the existing one; no second one.
+- An agent turn is many model calls with a growing context. On Private AI
+  each call takes 5–17 s, and the weekly grants (1000 credit, 1000 sat) last
+  tens of turns, not hundreds. Spend has to be visible per session before
+  this is offered to anyone but the owner.
+- The models behind the private routes decide whether an agent is good
+  enough there. That is measured in step 2, not assumed.
