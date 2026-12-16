@@ -366,7 +366,13 @@ if [ $VOICE -eq 1 ]; then
 fi
 
 user_systemctl daemon-reload
-user_systemctl enable shrooms-agent >/dev/null 2>&1
+# A user who never had a unit of their own has no ~/.config/systemd/user, and
+# `systemctl --user enable` cannot make the link there: it fails with "Unit
+# …/default.target.wants/shrooms-agent.service does not exist", which said
+# nothing here, since its output went to /dev/null, and the agent was left
+# installed but never started (bosgame-ab27, Fedora 45, 2026-12-16).
+as_user mkdir -p "$HOME_DIR/.config/systemd/user"
+user_systemctl enable shrooms-agent >/dev/null 2>&1 || { echo "  could not enable shrooms-agent:"; user_systemctl enable shrooms-agent; exit 1; }
 user_systemctl restart shrooms-agent
 
 # --- what there is ----------------------------------------------------------------
