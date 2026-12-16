@@ -1,7 +1,7 @@
 {
   "name": "shrooms_agents_core",
   "display_name": "Shrooms Agents Core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "core",
   "interface": "universal",
   "category": "network",
@@ -13,7 +13,11 @@
       "build": [],
       "runtime": []
     },
-    "external_libraries": [],
+    "external_libraries": [
+      {
+        "name": "shroomsagentblob"
+      }
+    ],
     "cmake": {
       "find_packages": [],
       "extra_sources": [],

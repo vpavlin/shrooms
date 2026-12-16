@@ -1876,6 +1876,13 @@ Item {
         if (r && r.harnesses && r.harnesses.length > 0) root.harnesses = r.harnesses
         if (r && r.cage && r.cage.available) root.cageStatus = r.cage
     }
+    // A coding agent this machine does not have installed, offered because a
+    // cage brings its own (pi, on a machine with only Basecamp; ADR-094):
+    // its sessions are caged, with no choice to make.
+    function harnessCagedOnly(name) {
+        for (var i = 0; i < harnesses.length; i++) if (harnesses[i].name === name) return !!harnesses[i].caged_only
+        return false
+    }
     // Cages (docs/agents-in-cages.md): a session in a rootless podman
     // container of its own, offered where the machine has podman.
     property var cageStatus: null
@@ -5470,9 +5477,10 @@ Item {
                                 width: hText.implicitWidth + root.sz(20); height: hText.implicitHeight + root.sz(10)
                                 radius: root.sz(8)
                                 color: on ? cPhosphor : "transparent"; border.color: on ? cPhosphor : cLine
-                                Text { id: hText; anchors.centerIn: parent; text: hchip.modelData.title
+                                Text { id: hText; anchors.centerIn: parent; text: hchip.modelData.title + (hchip.modelData.caged_only ? " (caged)" : "")
                                        color: hchip.on ? cVoid : cBone; font.family: "monospace"; font.pixelSize: root.fs(11) }
-                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.nsHarness = hchip.modelData.name }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                            onClicked: { root.nsHarness = hchip.modelData.name; if (hchip.modelData.caged_only) root.nsCage = true } }
                             }
                         }
                     }
@@ -5482,8 +5490,9 @@ Item {
                         objectName: "nsCage"
                         visible: root.cageStatus !== null
                         checked: root.nsCage
+                        enabled: !root.harnessCagedOnly(root.nsHarness)
                         onToggled: root.nsCage = checked
-                        text: "in a cage — " + root.cageNote(root.cageStatus)
+                        text: (root.harnessCagedOnly(root.nsHarness) ? "in a cage: not installed on this machine, it runs only in one. " : "in a cage — ") + root.cageNote(root.cageStatus)
                         contentItem: Text { leftPadding: nsCageBox.indicator.width + 6; text: nsCageBox.text; color: cAsh; wrapMode: Text.Wrap; font.family: "monospace"; font.pixelSize: root.fs(10); verticalAlignment: Text.AlignVCenter }
                         Layout.fillWidth: true
                     }

@@ -395,6 +395,10 @@ type HarnessInfo struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
 	Caps  Caps   `json:"caps"`
+	// CagedOnly: not installed on this machine, offered because a cage
+	// brings its own (pi, from the workbench image; ADR-094). A machine with
+	// only Basecamp and podman runs pi this way.
+	CagedOnly bool `json:"caged_only,omitempty"`
 }
 
 // Harnesses lists those this machine can run, Claude Code first.
@@ -403,7 +407,7 @@ func (m *Manager) Harnesses() []HarnessInfo {
 	defer m.mu.Unlock()
 	out := []HarnessInfo{}
 	for _, h := range m.harnesses {
-		out = append(out, HarnessInfo{Name: h.Name(), Title: h.Title(), Caps: h.Caps()})
+		out = append(out, HarnessInfo{Name: h.Name(), Title: h.Title(), Caps: h.Caps(), CagedOnly: m.bins[h.Name()] == ""})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if (out[i].Name == "claude") != (out[j].Name == "claude") {
@@ -535,6 +539,9 @@ func (m *Manager) CreateCaged(name, dir, harness string, cage *Cage) (Info, erro
 	}
 	if _, ok := m.sessions[name]; ok {
 		return Info{}, fmt.Errorf("there is already a session called %q", name)
+	}
+	if cage == nil && m.bins[harness] == "" {
+		return Info{}, fmt.Errorf("%s is not installed on this machine: it runs here only in a cage, which brings its own", harness)
 	}
 	if cage != nil {
 		// Before the podman check: whether a harness can be caged at all does

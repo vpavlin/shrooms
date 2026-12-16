@@ -229,7 +229,17 @@ func (c *Cages) startCage(ctx context.Context, name string) error {
 		return nil
 	}
 	if err := start(); err != nil {
-		return err
+		// Left half-stopped: its agent ended while stopping it, as one the
+		// Agents core runs does when Basecamp closes (ADR-094). podman then
+		// refuses to start it ("container state improper") until it is
+		// stopped properly (2026-12-16).
+		if !strings.Contains(err.Error(), "state improper") {
+			return err
+		}
+		c.run(ctx, "stop", "-t", "3", name)
+		if err := start(); err != nil {
+			return err
+		}
 	}
 	if c.hasNetwork(ctx, name) {
 		return nil

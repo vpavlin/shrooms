@@ -31,4 +31,10 @@ logos_module(
         src/shrooms_agents.cpp
         src/doc_chat.h
         src/doc_chat.cpp
+        src/bundled_agent.h
+        src/bundled_agent.cpp
+    # The agent this core ships (ADR-094): its static binary as data in a
+    # library, from ../agentbin.
+    EXTERNAL_LIBS
+        shroomsagentblob
 )

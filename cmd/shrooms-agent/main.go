@@ -64,7 +64,14 @@ func run() error {
 	port := flag.Int("port", agent.Port, "port on each mesh address")
 	stateDir := flag.String("state", filepath.Join(home, ".local", "share", "shrooms-agent"), "where sessions and their history are kept")
 	claude := flag.String("claude", "claude", "the claude binary")
-	sock := flag.String("socket", "/run/shrooms/shrooms.sock", "the shrooms daemon's control socket")
+	// $SHROOMS_SOCKET, as the agent's own socket takes $SHROOMS_AGENT_SOCKET:
+	// how an agent started without arguments, by the Agents core in Basecamp
+	// (ADR-094), is pointed elsewhere.
+	daemonSock := "/run/shrooms/shrooms.sock"
+	if v := os.Getenv("SHROOMS_SOCKET"); v != "" {
+		daemonSock = v
+	}
+	sock := flag.String("socket", daemonSock, "the shrooms daemon's control socket ($SHROOMS_SOCKET)")
 	verbose := flag.Bool("verbose", false, "log Claude Code's stderr")
 	sttModel := flag.String("stt-model", filepath.Join(home, ".local", "share", "whisper", "ggml-parakeet-tdt-0.6b-v3-q4_k.bin"),
 		"ggml model for voice notes, Parakeet or Whisper (docs/speech-to-text.md); voice notes are off when it is missing")
@@ -209,6 +216,14 @@ func run() error {
 	// (k11, 2026-11-04). Register takes a harness at any time, and sessions
 	// waiting for it get it then.
 	if *piBin != "" {
+		// Not installed here, but cages are: pi is offered for caged
+		// sessions alone, from the cage image (ADR-094). A machine with only
+		// Basecamp and podman has no pi of its own. Found later, it is
+		// registered again with its binary and offered uncaged too.
+		if _, err := exec.LookPath(*piBin); err != nil && m.Cages != nil {
+			m.Register(agent.Pi{Extra: strings.Fields(*piArgs)}, "")
+			log.Info("harness", "name", "pi", "caged_only", true)
+		}
 		findHarness(ctx, *piBin, func(bin string) {
 			m.Register(agent.Pi{Extra: strings.Fields(*piArgs)}, bin)
 			log.Info("harness", "name", "pi", "bin", bin)

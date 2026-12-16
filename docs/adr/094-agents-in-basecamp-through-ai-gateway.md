@@ -22,6 +22,41 @@ contract, from a flake input of the module's name (pinned to AI Gateway
 (`c1572d8`), AI Gateway's own: the one before (`9d3b7cc`) has no
 `dynamic()`. That builder also wants a 256x256 icon.
 
+Step 3 built 2026-12-16 and run as a fresh machine would: a Basecamp 0.4.2
+with only AI Gateway and the two Agents packages, its own empty home (no
+agent, no pi, no podman images), a PATH of /usr/local/bin:/usr/bin:/bin. Opening
+Shrooms Agents wrote the agent out and started it; it offered pi as caged
+only; "+ session" made the cage and built the workbench image (under two
+minutes); connect, allow, connect; and a caged pi turn with two tool calls on
+k11's Qwen4 through AI Gateway took 16 s. Closing Basecamp ended the agent.
+
+- **The agent travels in the core** as a static Go binary, built in
+  `basecamp-agents/agentbin` and linked as data in a static library (the
+  builder links an external library per architecture; a file staged by a
+  hook cannot name a per-system output). Not compiled into the core: a cage
+  reaches its model by running the agent's own binary (`llm-forward`), so
+  there has to be one.
+- **The core writes it to `~/.local/share/shrooms-agents/bin/shrooms-agent`**,
+  replaced in place when its content changes, and starts it when nothing
+  answers on the user's agent socket; an installed agent is used as it is. A
+  name per content broke every cage at the first update: a cage mounts the
+  binary by its path.
+- **It runs as the core's child** with `PR_SET_PDEATHSIG`, from the watching
+  thread, which lives as long as the core: it ends with Basecamp, and a dead
+  one is started again within 15 s. Its log is `agent.log` beside it.
+- **pi not installed is offered caged only** (`caged_only` in
+  `GET /v1/harnesses`): the cage image has its own. "+ session" ticks and
+  locks the cage for it; an uncaged session of it is refused.
+- Found by running it: `nft` is looked for in /usr/sbin and /sbin too (a
+  minimal PATH has no sbin, and the first cage would not start); a cage left
+  half-stopped by an agent that ended mid-stop is stopped properly and
+  started again; and `$SHROOMS_SOCKET` names the daemon's socket, as
+  `$SHROOMS_AGENT_SOCKET` names the agent's, for an agent started without
+  arguments.
+- Not yet: Claude Code is offered where it is not installed, and fails; the
+  core is built for linux-amd64 only so far (the agent builds for arm64 too);
+  macOS has no PR_SET_PDEATHSIG.
+
 ## Context
 
 AI Gateway (github.com/vpavlin/ai-gateway-basecamp, atlas/whisperbox) is

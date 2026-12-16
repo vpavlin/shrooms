@@ -355,7 +355,7 @@ func (c *Cages) closeAgentPort(ctx context.Context, container string, sealed boo
 	pid = strings.TrimSpace(pid)
 	nft := c.Nft
 	if nft == "" {
-		if nft, err = exec.LookPath("nft"); err != nil {
+		if nft = findSbin("nft"); nft == "" {
 			return errors.New("no nft on this machine to close the agent port in the cage with")
 		}
 	}
@@ -365,4 +365,22 @@ func (c *Cages) closeAgentPort(ctx context.Context, container string, sealed boo
 		return fmt.Errorf("closing the agent port in the cage: %v: %s", err, lastLine(strings.TrimSpace(string(out))))
 	}
 	return nil
+}
+
+// findSbin finds a system program on PATH or, failing that, where the system
+// keeps it. An agent started by the Agents core in Basecamp (ADR-094) gets
+// Basecamp's PATH, which need not have the sbin directories: a fresh machine's
+// first cage would not start for want of nft, which was there all along in
+// /usr/sbin (2026-12-16).
+func findSbin(name string) string {
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	for _, d := range []string{"/usr/sbin", "/sbin", "/usr/local/sbin"} {
+		p := filepath.Join(d, name)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return p
+		}
+	}
+	return ""
 }

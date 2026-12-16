@@ -1,4 +1,5 @@
 #include "shrooms_agents_core_impl.h"
+#include "bundled_agent.h"
 #include "doc_chat.h"
 #include "shrooms_agents.h"
 
@@ -553,4 +554,7 @@ void ShroomsAgentsCoreImpl::onContextReady()
 {
     // Set once, before any of the hub's threads runs: they only read it.
     hub().onChange = [this](const std::string& what) { agentChanged(what); };
+    // The agent this core ships, unless one already answers (ADR-094): a
+    // machine with only Basecamp has agents with nothing else installed.
+    agents::bundledAgent().start();
 }

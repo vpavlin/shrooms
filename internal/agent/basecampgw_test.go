@@ -182,3 +182,32 @@ func TestACagedPiIsGivenAIGatewaysModels(t *testing.T) {
 		t.Fatalf("pi's models.json:\n%s", mj)
 	}
 }
+
+// pi not installed on the machine is offered for cages alone: the cage
+// brings its own (ADR-094). An uncaged session of it is refused, saying why.
+func TestPiNotInstalledIsOfferedCagedOnly(t *testing.T) {
+	m := newTestManager(t, t.TempDir())
+	m.Register(Pi{}, "")
+	var pi *HarnessInfo
+	for _, h := range m.Harnesses() {
+		if h.Name == "pi" {
+			h := h
+			pi = &h
+		}
+	}
+	if pi == nil || !pi.CagedOnly {
+		t.Fatalf("pi offered as %+v", pi)
+	}
+	if _, err := m.CreateWith("bare", t.TempDir(), "pi"); err == nil || !strings.Contains(err.Error(), "only in a cage") {
+		t.Fatalf("an uncaged session of a pi not installed: %v", err)
+	}
+	m.Register(Pi{}, "/usr/bin/pi")
+	for _, h := range m.Harnesses() {
+		if h.Name == "pi" && h.CagedOnly {
+			t.Fatal("still caged-only once pi is installed")
+		}
+	}
+	if _, err := m.CreateWith("bare", t.TempDir(), "pi"); err != nil {
+		t.Fatalf("an uncaged session once pi is installed: %v", err)
+	}
+}
