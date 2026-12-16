@@ -211,6 +211,9 @@ func (m *Manager) upstreams(sealed bool, harness string) map[string]upstream {
 		h.Set("X-Api-Key", k)
 		return nil
 	}}
+	if u, ok := m.basecampUpstream(); ok {
+		ups[BasecampUpstream] = u
+	}
 	if m.upstreamBase != nil {
 		for name, u := range ups {
 			if b := m.upstreamBase(name); b != "" {

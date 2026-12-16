@@ -46,6 +46,11 @@ func Handler(log *slog.Logger, m *Manager, who Who) http.Handler {
 		// With whether sessions can be caged here, for "+ session".
 		writeJSON(w, http.StatusOK, map[string]any{"harnesses": m.Harnesses(), "cage": m.Cages.Status()})
 	})
+	// AI Gateway as a model upstream (basecampgw.go, ADR-094): over the
+	// agent's socket only.
+	mux.HandleFunc("GET /v1/llm/basecamp", h.basecampGateway)
+	mux.HandleFunc("PUT /v1/llm/basecamp", h.basecampGateway)
+	mux.HandleFunc("DELETE /v1/llm/basecamp", h.basecampGateway)
 	mux.HandleFunc("POST /v1/sessions", h.create)
 	mux.HandleFunc("DELETE /v1/sessions/{name}", h.remove)
 	mux.HandleFunc("PATCH /v1/sessions/{name}", h.update)
