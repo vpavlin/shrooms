@@ -211,3 +211,19 @@ func TestPiNotInstalledIsOfferedCagedOnly(t *testing.T) {
 		t.Fatalf("an uncaged session once pi is installed: %v", err)
 	}
 }
+
+// The image build's progress, as the apps show it while the first cage waits.
+func TestBuildStepIsSaidPlainly(t *testing.T) {
+	for line, want := range map[string]string{
+		"STEP 1/9: FROM docker.io/library/node:22-bookworm-slim AS workbench":                  "step 1/9: the base image",
+		"STEP 3/9: RUN npm install -g @earendil-works/pi-coding-agent@1.1.0 && npm cache":      "step 3/9: installing pi",
+		"STEP 2/9: RUN apt-get update && apt-get install -y --no-install-recommends":           "step 2/9: installing tools",
+		"STEP 9/9: COMMIT localhost/shrooms-workbench:latest":                                  "step 9/9: saving the image",
+		"Copying blob sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1": "downloading the base image",
+		"Get:1 http://deb.debian.org/debian bookworm InRelease [151 kB]":                       "",
+	} {
+		if got := buildStep(line); got != want {
+			t.Errorf("%q: %q, want %q", line, got, want)
+		}
+	}
+}

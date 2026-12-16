@@ -1925,6 +1925,36 @@ Item {
         return String(img || "")
     }
     function shortImage(img) { return img === "localhost/shrooms-workbench:latest" ? "workbench" : img === "localhost/shrooms-workbench:desktop" ? "desktop" : String(img || "") }
+    // The machine's cage image while it is built: the first cage on a machine
+    // waits minutes for about 850 MB, most of it downloaded, and the session
+    // looked merely asleep meanwhile (2026-12-16). Asked of the open caged
+    // session's machine every 3 s until its image is there.
+    property var openCageBuild: null
+    property bool openCageReady: false
+    property double cageClock: 0
+    function pollCageBuild() {
+        if (!agentOpen || !agentInfo || !agentInfo.cage) { openCageBuild = null; return }
+        var r = unwrap(callCore("agentGet", [agentOpen.address, "/v1/harnesses"]))
+        var c = r && r.cage ? r.cage : null
+        openCageBuild = c && c.building ? c : null
+        openCageReady = !!(c && c.ready)
+        cageClock = Date.now()
+    }
+    function cageBuildLine(b) {
+        if (!b) return ""
+        var since = b.building_since ? Date.parse(b.building_since) : 0
+        var secs = since > 0 ? Math.max(0, Math.round((cageClock - since) / 1000)) : 0
+        var mm = Math.floor(secs / 60), ss = secs % 60
+        return "Preparing this machine's cage image, the first time only (about 850 MB, most of it downloaded): "
+             + (b.build_step || "starting") + (since > 0 ? "  ·  " + mm + ":" + (ss < 10 ? "0" : "") + ss : "")
+             + ". Your messages wait and go once it is ready."
+    }
+    onAgentOpenChanged: { openCageBuild = null; openCageReady = false; Qt.callLater(pollCageBuild) }
+    Timer {
+        interval: 3000; repeat: true
+        running: !!(root.agentOpen && root.agentInfo && root.agentInfo.cage) && !root.openCageReady
+        onTriggered: root.pollCageBuild()
+    }
     function cageWords(c) {
         return [c.sealed ? "sealed" : "", shortImage(c.image), c.nix ? "nix" : "", c.github ? "GitHub login" : "", c.shared ? "shared folder" : ""].filter(function(x) { return x !== "" }).join(", ")
     }
@@ -2374,6 +2404,39 @@ Item {
     property bool gatewayOffered: false
     property bool gatewaySet: false
     property string gatewayNote: ""
+    // AI Gateway's app: its core comes with this one, the app does not, and
+    // the app is where models are added and this one is allowed (ADR-094).
+    // Whether it is installed cannot be known: Basecamp tells no app what
+    // else is installed (its intents doc, "oracle"), and refuses an app's
+    // calls to its package manager. So both ways are offered: open it, or
+    // have Basecamp's App Manager show it to install.
+    function openGateway() {
+        if (!bridge || typeof bridge.request !== "function") {
+            root.gatewayNote = "Open AI Gateway from Basecamp's left bar."
+            return
+        }
+        try {
+            bridge.request("basecamp.apps.launch", { app: "ai_gateway" }, function (res) {
+                if (!res || !res.ok) root.gatewayNote = "could not open AI Gateway" + (res && res.error ? ": " + res.error : "")
+            })
+        } catch (e) {
+            root.gatewayNote = "this Basecamp cannot open another app: open AI Gateway from its left bar"
+        }
+    }
+    function installGateway() {
+        if (!bridge || typeof bridge.request !== "function") {
+            root.gatewayNote = "Install AI Gateway from Basecamp's App Manager."
+            return
+        }
+        try {
+            bridge.request("apps.install", { name: "ai_gateway" }, function (res) {
+                if (res && !res.ok && res.error) root.gatewayNote = "Basecamp did not open AI Gateway to install: " + res.error
+            })
+            root.gatewayNote = "AI Gateway is shown in Basecamp's App Manager: install it there, add a model source in it, then connect."
+        } catch (e) {
+            root.gatewayNote = "this Basecamp cannot open its App Manager from here: install AI Gateway from it"
+        }
+    }
     // Asks AI Gateway for this app's endpoint and hands it to the agent. The
     // first time, AI Gateway asks the person to allow it in its own view.
     function connectGateway() {
@@ -2385,7 +2448,8 @@ Item {
             return
         }
         var code = r ? (r.code || r.error || "") : ""
-        root.gatewayNote = code === "needs_approval" ? "Allow Shrooms Agents in AI Gateway (its banner), then connect again."
+        if (code === "needs_approval") root.openGateway()
+        root.gatewayNote = code === "needs_approval" ? "Allow Shrooms Agents in AI Gateway (its banner, opened for you), then connect again."
                          : code === "denied" ? "AI Gateway was told not to serve Shrooms Agents: change it in AI Gateway, Settings, Apps."
                          : code === "endpoint_off" || code === "starting" ? "AI Gateway's endpoint is starting or off: try again in a moment."
                          : "Not connected: " + (r ? (r.error || r.detail || code) : "no answer from the core")
@@ -3829,10 +3893,16 @@ Item {
                 spacing: root.sz(12)
                 Lnk { visible: !root.gatewaySet; text: "CONNECT AI GATEWAY"; base: cSky; font.pixelSize: root.fs(11)
                       onClicked: root.connectGateway() }
+                Lnk { text: "OPEN AI GATEWAY"; base: cAsh; font.pixelSize: root.fs(11)
+                      onClicked: root.openGateway() }
+                Lnk { text: "INSTALL IT"; base: cAsh; font.pixelSize: root.fs(11)
+                      onClicked: root.installGateway() }
                 Text {
                     Layout.fillWidth: true; wrapMode: Text.Wrap
-                    text: root.gatewayNote || (root.gatewaySet ? "basecamp/… models go through AI Gateway, on the route it picks; the cage never holds its token."
-                                                               : "Run this session on models from AI Gateway.")
+                    text: root.gatewayNote || (root.gatewaySet ? (root.modelsSeen.some(function(m) { return m.indexOf("basecamp/") === 0 })
+                                                                    ? "basecamp/… models go through AI Gateway, on the route it picks; the cage never holds its token."
+                                                                    : "AI Gateway has no models yet: add a model source in it, then connect again.")
+                                               : "Run this session on models from AI Gateway.")
                     color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
                 }
             }
@@ -5670,6 +5740,14 @@ Item {
                               root.agentConnected ? "" : ("reconnecting" + (root.agentProblem ? " — " + root.agentProblem : ""))
                              ].filter(function(x) { return x !== "" }).join("  ·  ") : ""
                         color: root.agentConnected ? cAsh : cAmber
+                        font.family: "monospace"; font.pixelSize: root.fs(10)
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                    }
+                    Text {
+                        objectName: "cageBuildLine"
+                        visible: root.openCageBuild !== null
+                        text: root.cageBuildLine(root.openCageBuild)
+                        color: cAmber
                         font.family: "monospace"; font.pixelSize: root.fs(10)
                         Layout.fillWidth: true; wrapMode: Text.Wrap
                     }

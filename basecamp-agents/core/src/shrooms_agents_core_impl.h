@@ -67,6 +67,7 @@ public:
     /** @brief Makes the agent forget AI Gateway: {"set":false}, or an error. */
     std::string aiGatewayDisconnect();
 
+
     /**
      * @brief Starts looking for agents (docs/agents.md) among the given peers,
      * in the background, and returns what has been found so far.

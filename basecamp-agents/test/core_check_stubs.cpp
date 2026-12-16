@@ -20,3 +20,4 @@ std::string ShroomsAgentsCoreImpl::aiGatewayConnect()
 {
     return "{\"ok\":false,\"code\":\"unavailable\",\"error\":\"not in the core check\"}";
 }
+

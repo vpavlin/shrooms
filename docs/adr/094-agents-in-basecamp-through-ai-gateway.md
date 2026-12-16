@@ -53,6 +53,18 @@ k11's Qwen4 through AI Gateway took 16 s. Closing Basecamp ended the agent.
   started again; and `$SHROOMS_SOCKET` names the daemon's socket, as
   `$SHROOMS_AGENT_SOCKET` names the agent's, for an agent started without
   arguments.
+- **The cage image's build is shown** on the open caged session while it runs:
+  the step podman is on and the time it has taken (`building_since`,
+  `build_step` in `GET /v1/harnesses`). The first cage on a machine waits
+  minutes for about 850 MB, most of it downloaded, and the session looked
+  merely asleep meanwhile.
+- **AI Gateway's app is not installed with Agents**, only its core (the
+  optional dependency). Basecamp refuses an app's calls to its package manager
+  and tells no app what else is installed, so the model dialog offers "open
+  AI Gateway" (`basecamp.apps.launch`) and "install it" (`apps.install`, which
+  shows it in Basecamp's App Manager for the person to install), and opens AI
+  Gateway itself when it asks for approval. Found on the owner's new laptop,
+  2026-12-16, where it otherwise worked end to end on Venice's Qwen4.
 - Not yet: Claude Code is offered where it is not installed, and fails; the
   core is built for linux-amd64 only so far (the agent builds for arm64 too);
   macOS has no PR_SET_PDEATHSIG.

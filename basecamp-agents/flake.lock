@@ -7,7 +7,7 @@
       },
       "locked": {
         "lastModified": 1,
-        "narHash": "sha256-MxEyqXmp/aTehybj09BGQwDmk6LsC1f892WsS9DIW90=",
+        "narHash": "sha256-5JUSL6JBsBPMUa5m9xu+y3o3+FMvH4XiKrQxoI8vS8c=",
         "path": "../agentbin",
         "type": "path"
       },
@@ -2261,7 +2261,7 @@
       "flake": false,
       "locked": {
         "lastModified": 0,
-        "narHash": "sha256-tOTsL9VjLPTc7EQQAQTa2Dlv08c87pw/2EFhrmZmDwU=",
+        "narHash": "sha256-bePQOzItRZ9YIUe8U0J9ITOzjWwi2LbtxeR2AC/cmlE=",
         "path": "../..",
         "type": "path"
       },
@@ -2280,7 +2280,7 @@
       },
       "locked": {
         "lastModified": 1,
-        "narHash": "sha256-OyhgPYdm8koYSWeP+Tby6UrCSAm6o2g1fEDqTH8JZ0U=",
+        "narHash": "sha256-bMgRA45CNw57R5nMtaflEMLBs9aNx39wG5XlVa+v6Tw=",
         "path": "./core",
         "type": "path"
       },
