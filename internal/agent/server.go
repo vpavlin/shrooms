@@ -561,7 +561,7 @@ func (h *handler) message(w http.ResponseWriter, r *http.Request) {
 	}
 	// ID, from the device's outbox, makes sending again harmless: one
 	// already taken answers 200 {"duplicate":true} and is not sent twice.
-	var req struct{ Text, ID string }
+	var req struct{ Text, ID, Goal, Parent string }
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
@@ -585,6 +585,26 @@ func (h *handler) message(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusAccepted, map[string]any{"goal": g})
 			return
 		}
+	}
+	// A note about a task this session asked runs under the goal that task
+	// served (ADR-096): said by the worker's agent, or, from an older one,
+	// found among the tasks this machine's goals recorded. Under the goal the
+	// session leads now, a reply to an earlier goal's task was reported to the
+	// wrong goal (bosgame-ab27/bosgame, 2026-12-17).
+	if link := h.m.noteGoal(s, req.Text, linkFrom(map[string]any{"shrooms/goal": req.Goal, "shrooms/parent": req.Parent})); link.Goal != "" {
+		s.mu.Lock()
+		dup := s.seen(req.ID)
+		s.mu.Unlock()
+		if dup {
+			writeJSON(w, http.StatusOK, map[string]bool{"duplicate": true})
+			return
+		}
+		if err := s.SendTurn(req.Text, h.caller(r), req.ID, link.Goal, link.Parent); err != nil {
+			fail(w, http.StatusConflict, err)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		return
 	}
 	dup, err := s.SendID(req.Text, h.caller(r), req.ID)
 	if err != nil {

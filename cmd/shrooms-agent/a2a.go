@@ -748,14 +748,20 @@ func (c a2aClient) goalPost(id, path string, body any) ([]byte, error) {
 
 // goalUpdate adds a status line to the goal this turn runs under, or, with
 // state proposed-done, proposes it done.
-func (c a2aClient) goalUpdate(status, state, summary string) (string, error) {
+func (c a2aClient) goalUpdate(status, state, summary, goal string) (string, error) {
 	post := func(op string, body map[string]string) error {
 		if os.Getenv("SHROOMS_AGENT_PROXY") != "" {
-			// In a cage its proxy knows the turn's goal and where it is kept.
+			// In a cage its proxy knows the turn's goal and where it is kept,
+			// and whether a goal named is one this session may report on.
+			if goal != "" {
+				body["goal"] = goal
+			}
 			_, err := c.cagePost("/goal/"+op, body)
 			return err
 		}
-		goal := c.turnContext().Goal
+		if goal == "" {
+			goal = c.turnContext().Goal
+		}
 		if goal == "" {
 			return errors.New("this turn runs under no goal: there is nothing to update (goals are the owner's requests, ADR-096)")
 		}

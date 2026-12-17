@@ -298,6 +298,41 @@ func spokenGoal(text string) (string, bool) {
 	return rest, true
 }
 
+// noteRef is the task a note about one names: "[shrooms task REF …]".
+var noteRef = regexp.MustCompile(`^\[shrooms task ([^\s\]]+) `)
+
+// noteGoal is the goal a message to s about one of its tasks runs under: as
+// the worker's agent said it, else the goal that recorded the task when s
+// asked it. Nothing for any other message.
+func (m *Manager) noteGoal(s *Session, text string, said TurnContext) TurnContext {
+	mm := noteRef.FindStringSubmatch(text)
+	if mm == nil {
+		return TurnContext{}
+	}
+	ref := mm[1]
+	var recorded TurnContext
+	for _, g := range m.goals.list() {
+		for _, t := range g.Tasks {
+			if t.Ref == ref {
+				recorded = TurnContext{Goal: g.ID, Parent: t.Parent}
+			}
+		}
+	}
+	if said.Goal != "" {
+		if said.Parent == "" || said.Parent == ref {
+			said.Parent = recorded.Parent
+		}
+		if said.Parent == "" {
+			said.Parent = said.Goal
+		}
+		return said
+	}
+	if recorded.Parent == "" {
+		recorded.Parent = recorded.Goal
+	}
+	return recorded
+}
+
 // goalPrefix is how the owner says a message is a goal without the apps'
 // button: "Goal: …" at its start, whatever the case. The owner wrote exactly
 // that to a session on 2026-12-17 and expected a goal.

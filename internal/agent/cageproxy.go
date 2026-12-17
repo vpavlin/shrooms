@@ -213,6 +213,17 @@ func (m *Manager) cageProxy(s *Session) http.Handler {
 			m.forward(w, r, ms[0].Addr, "/v1/goals", body, s.Name())
 		case "status", "state", "tasks":
 			goal := s.Context().Goal
+			// A goal named: one its turn runs under, or one it leads here.
+			var named struct{ Goal string }
+			json.Unmarshal(body, &named)
+			if named.Goal != "" && named.Goal != goal {
+				g, ok := m.goals.get(m.goalKey(named.Goal))
+				if !ok || g.Session != s.Name() {
+					fail(w, http.StatusForbidden, errors.New("a cage reports on the goal its turn runs under, or one its session leads"))
+					return
+				}
+				goal = g.ID
+			}
 			if goal == "" {
 				fail(w, http.StatusConflict, errors.New("this turn runs under no goal: there is nothing to update"))
 				return

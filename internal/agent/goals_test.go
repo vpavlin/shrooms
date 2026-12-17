@@ -359,3 +359,42 @@ func writeScript(t *testing.T, body string) string {
 	os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755)
 	return p
 }
+
+// A session leading two goals hears about a task of the first: that turn
+// runs under the first, whether the worker's agent names the goal or is too
+// old to and the goal recorded the task (bosgame-ab27/bosgame, 2026-12-17).
+func TestATaskReplyRunsUnderItsOwnGoal(t *testing.T) {
+	r := newA2A(t)
+	s, _ := r.m.Get("proj")
+	_, g1 := post(t, r.local.URL+"/v1/goals", "", map[string]string{"session": "proj", "title": "Skills map"})
+	first := g1["id"].(string)
+	post(t, r.local.URL+"/v1/goals/"+url.PathEscape(first)+"/tasks", "proj", map[string]string{"task": "atlas/home:m1", "parent": first})
+	_, g2 := post(t, r.local.URL+"/v1/goals", "", map[string]string{"session": "proj", "title": "Dashboard"})
+	second := g2["id"].(string)
+
+	// From an older worker: no goal said; the recorded task names it.
+	if code, _ := post(t, r.remote.URL+"/v1/sessions/proj/messages", "", map[string]string{
+		"text": "[shrooms task atlas/home:m1 completed]\nhome: 3 skills", "id": "n-1"}); code != http.StatusAccepted {
+		t.Fatalf("note: %d", code)
+	}
+	if c := s.Context(); c.Goal != first || c.Parent != first {
+		t.Errorf("an older worker's reply: %+v, want the first goal %s (not %s)", c, first, second)
+	}
+	waitTurn(t, s, 0)
+
+	// From a worker that says it.
+	if code, _ := post(t, r.remote.URL+"/v1/sessions/proj/messages", "", map[string]string{
+		"text": "[shrooms task pi5/jimmy:m2 completed]\njimmy: 5 skills", "id": "n-2", "goal": first, "parent": first}); code != http.StatusAccepted {
+		t.Fatalf("note: %d", code)
+	}
+	if c := s.Context(); c.Goal != first {
+		t.Errorf("a worker's reply that names its goal: %+v", c)
+	}
+	waitTurn(t, s, 0)
+
+	// The owner talking on is under the goal it leads now.
+	s.Send("and the colours?", "laptop")
+	if c := s.Context(); c.Goal != second {
+		t.Errorf("the owner's turn: %+v, want %s", c, second)
+	}
+}

@@ -126,6 +126,7 @@ var mcpTools = []map[string]any{
 			"state \"proposed-done\" and a summary, as the goal's lead, you propose it finished; the owner closes it.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"status"}, "properties": map[string]any{
 			"status":  map[string]any{"type": "string", "description": "What changed, in a line or two"},
+			"goal":    map[string]any{"type": "string", "description": "The goal, MACHINE/SESSION:gID, when it is not the one your turn runs under: the one a task's reply names, or an earlier goal you lead"},
 			"state":   map[string]any{"type": "string", "enum": []string{"proposed-done"}, "description": "Only to propose the goal done"},
 			"summary": map[string]any{"type": "string", "description": "With proposed-done: what was done, for the owner to check"},
 		}},
@@ -253,6 +254,7 @@ type mcpArgs struct {
 	// goals
 	Status string `json:"status"`
 	Why    string `json:"why"`
+	Goal   string `json:"goal"`
 	// schedule
 	Action   string `json:"action"`
 	ID       string `json:"id"`
@@ -343,7 +345,7 @@ func (c a2aClient) call(tool string, a mcpArgs) (string, error) {
 	case "schedule":
 		return c.schedule(a)
 	case "goal_update":
-		return c.goalUpdate(a.Status, a.State, a.Summary)
+		return c.goalUpdate(a.Status, a.State, a.Summary, a.Goal)
 	case "goal_propose":
 		return c.goalPropose(a.Title, a.Why)
 	case "task_update":
