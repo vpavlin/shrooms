@@ -18,6 +18,7 @@ func TestAnAskCarriesTheTurnsGoal(t *testing.T) {
 	var status struct {
 		path, from, body string
 	}
+	var recorded string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/sessions/jimmy/context":
@@ -31,6 +32,10 @@ func TestAnAskCarriesTheTurnsGoal(t *testing.T) {
 			json.NewDecoder(r.Body).Decode(&req)
 			sentMeta = req.Params.Message.Metadata
 			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"task":{"id":"proj:x","status":{"state":"TASK_STATE_SUBMITTED"}}}}`)
+		case strings.HasSuffix(r.URL.Path, "/tasks"):
+			b, _ := io.ReadAll(r.Body)
+			recorded = r.URL.Path + " " + string(b)
+			io.WriteString(w, `{}`)
 		case strings.HasPrefix(r.URL.Path, "/v1/goals/"):
 			b, _ := io.ReadAll(r.Body)
 			status.path, status.from, status.body = r.URL.Path, r.Header.Get("X-Shrooms-From-Session"), string(b)
@@ -54,6 +59,11 @@ func TestAnAskCarriesTheTurnsGoal(t *testing.T) {
 	}
 	if sentMeta["shrooms/goal"] != "laptop/shrooms:g1" || sentMeta["shrooms/parent"] != "pi5/jimmy:m9" {
 		t.Errorf("sent: %v", sentMeta)
+	}
+	// And the goal is told, so it lists the task whatever the receiver keeps.
+	if !strings.HasPrefix(recorded, "/v1/goals/shrooms:g1/tasks ") || !strings.Contains(recorded, `"task":"laptop/proj:x"`) ||
+		!strings.Contains(recorded, `"parent":"pi5/jimmy:m9"`) {
+		t.Errorf("recorded: %q", recorded)
 	}
 
 	if _, err := c.goalUpdate("the pin is 0.4.1", "", ""); err != nil {

@@ -211,11 +211,21 @@ func (m *Manager) cageProxy(s *Session) http.Handler {
 			req["session"], req["proposed"] = s.Name(), true
 			body, _ = json.Marshal(req)
 			m.forward(w, r, ms[0].Addr, "/v1/goals", body, s.Name())
-		case "status", "state":
+		case "status", "state", "tasks":
 			goal := s.Context().Goal
 			if goal == "" {
 				fail(w, http.StatusConflict, errors.New("this turn runs under no goal: there is nothing to update"))
 				return
+			}
+			if op == "tasks" {
+				// Its parent is what this turn runs under, as this agent knows it.
+				var req map[string]any
+				json.Unmarshal(body, &req)
+				if req == nil {
+					req = map[string]any{}
+				}
+				req["parent"] = s.Context().Parent
+				body, _ = json.Marshal(req)
 			}
 			name, local, _ := strings.Cut(goal, "/")
 			for _, mc := range ms {

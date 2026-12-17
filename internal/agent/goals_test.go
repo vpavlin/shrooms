@@ -250,3 +250,24 @@ func TestAGoalsTitleIsShort(t *testing.T) {
 		}
 	}
 }
+
+// A goal keeps the tasks asked under it, as their askers recorded them, once
+// each: the tree even where a receiver's agent drops the goal.
+func TestAGoalRecordsItsTasks(t *testing.T) {
+	r := newA2A(t)
+	_, g := post(t, r.local.URL+"/v1/goals", "", map[string]string{"session": "proj", "title": "Stats from every machine"})
+	path := r.local.URL + "/v1/goals/" + url.PathEscape(g["id"].(string)) + "/tasks"
+	for i := 0; i < 2; i++ {
+		if code, out := post(t, path, "proj", map[string]string{"task": "atlas/home:m1", "parent": g["id"].(string)}); code != http.StatusOK {
+			t.Fatalf("recording: %d %v", code, out)
+		}
+	}
+	if code, _ := post(t, path, "proj", map[string]string{"task": "not a task"}); code != http.StatusConflict {
+		t.Errorf("a malformed task was taken: %d", code)
+	}
+	var got Goal
+	getJSON(t, r.local.URL+"/v1/goals/"+url.PathEscape(g["id"].(string)), &got)
+	if len(got.Tasks) != 1 || got.Tasks[0].Ref != "atlas/home:m1" || got.Tasks[0].Parent != g["id"] {
+		t.Errorf("tasks: %+v", got.Tasks)
+	}
+}

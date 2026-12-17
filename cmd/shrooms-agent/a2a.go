@@ -324,7 +324,8 @@ func (c a2aClient) message(to, taskID, text, title string, wait, fresh bool) (cl
 	// The goal this turn works under, and where the ask comes from
 	// (ADR-096), as this session's agent knows them. In a cage its proxy
 	// writes them instead.
-	if ctx := c.turnContext(); ctx.Goal != "" || ctx.Parent != "" {
+	ctx := c.turnContext()
+	if ctx.Goal != "" || ctx.Parent != "" {
 		if ctx.Goal != "" {
 			meta["shrooms/goal"] = ctx.Goal
 		}
@@ -343,7 +344,25 @@ func (c a2aClient) message(to, taskID, text, title string, wait, fresh bool) (cl
 		msg["taskId"] = taskID
 	}
 	params := map[string]any{"message": msg, "configuration": map[string]any{"blocking": wait}}
-	return c.rpc(addr, "/a2a/"+session, "SendMessage", params, wait)
+	t, err := c.rpc(addr, "/a2a/"+session, "SendMessage", params, wait)
+	if err == nil && taskID == "" && t.ID != "" {
+		c.recordUnderGoal(ctx, name+"/"+t.ID)
+	}
+	return t, err
+}
+
+// recordUnderGoal tells the goal this turn runs under about a task just asked,
+// so the goal lists it even when the receiver's agent is too old to keep the
+// goal on the task. Best effort: the ask has been made either way.
+func (c a2aClient) recordUnderGoal(ctx agent.TurnContext, ref string) {
+	if os.Getenv("SHROOMS_AGENT_PROXY") != "" {
+		c.cagePost("/goal/tasks", map[string]string{"task": ref})
+		return
+	}
+	if ctx.Goal == "" {
+		return
+	}
+	c.goalPost(ctx.Goal, "/tasks", map[string]string{"task": ref, "parent": ctx.Parent})
 }
 
 // task calls method (GetTask, CancelTask, AckTask) on MACHINE/SESSION:MESSAGE-ID.

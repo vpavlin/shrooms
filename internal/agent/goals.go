@@ -43,6 +43,20 @@ type Goal struct {
 	Created time.Time  `json:"created"`
 	Updated time.Time  `json:"updated"`
 	Log     []GoalLine `json:"log,omitempty"`
+	// Tasks are the tasks asked under it, as their askers recorded them: the
+	// tree, even where a receiver's agent is too old to keep shrooms/goal on
+	// the task (2026-12-17: the first real goal fanned out to four machines
+	// and showed none of their tasks).
+	Tasks []GoalTask `json:"tasks,omitempty"`
+}
+
+// GoalTask is one task asked under a goal: MACHINE/SESSION:ID, and the task
+// or goal it was asked from.
+type GoalTask struct {
+	Ref    string    `json:"ref"`
+	Parent string    `json:"parent,omitempty"`
+	By     string    `json:"by,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 // GoalLine is a status line, newest last.
@@ -121,7 +135,33 @@ func (st *goalStore) get(id string) (Goal, bool) {
 func copyGoal(g *Goal) Goal {
 	out := *g
 	out.Log = append([]GoalLine(nil), g.Log...)
+	out.Tasks = append([]GoalTask(nil), g.Tasks...)
 	return out
+}
+
+// maxGoalTasks bounds the tasks a goal records.
+const maxGoalTasks = 500
+
+// GoalTaskAsked records a task asked under a goal, once.
+func (m *Manager) GoalTaskAsked(id, ref, parent, by string) (Goal, error) {
+	ok := func(s string) bool {
+		return len(s) <= 200 && strings.Contains(s, "/") && strings.Contains(s, ":") && !strings.ContainsAny(s, " \n\t")
+	}
+	if !ok(ref) || (parent != "" && !ok(parent)) {
+		return Goal{}, errors.New("a task is MACHINE/SESSION:ID, and so is its parent")
+	}
+	return m.goals.change(m.goalKey(id), func(g *Goal) error {
+		for _, t := range g.Tasks {
+			if t.Ref == ref {
+				return nil
+			}
+		}
+		if len(g.Tasks) >= maxGoalTasks {
+			return errors.New("goal " + g.ID + " has as many tasks as it keeps")
+		}
+		g.Tasks = append(g.Tasks, GoalTask{Ref: ref, Parent: parent, By: by, At: time.Now()})
+		return nil
+	})
 }
 
 func (st *goalStore) change(id string, f func(*Goal) error) (Goal, error) {
@@ -451,6 +491,22 @@ func (h *handler) goalStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	by, _ := h.goalCaller(r)
 	g, err := h.m.GoalStatus(r.PathValue("id"), by, req.Status)
+	if err != nil {
+		fail(w, goalErrCode(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, g)
+}
+
+// goalTask: POST {task, parent}: a task its asker asked under the goal.
+func (h *handler) goalTask(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Task, Parent string }
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	by, _ := h.goalCaller(r)
+	g, err := h.m.GoalTaskAsked(r.PathValue("id"), req.Task, req.Parent, by)
 	if err != nil {
 		fail(w, goalErrCode(err), err)
 		return

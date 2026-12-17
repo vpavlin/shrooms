@@ -2660,14 +2660,24 @@ Item {
     // Open, every few seconds; otherwise slowly, for the count of what waits
     // on the owner beside "goals".
     Timer { interval: root.goalsMode ? 8000 : 45000; repeat: true; running: root.haveCore; onTriggered: root.refreshGoals() }
-    // Every task under a goal, on any machine, with where it runs.
+    // Every task under a goal, on any machine, with where it runs and what it
+    // was asked from: those that carry the goal, and those the goal recorded
+    // as asked under it (a receiver with an older agent keeps no goal).
+    function goalRecorded(id) {
+        for (var i = 0; i < goalsList.length; i++)
+            if (goalsList[i].goal.id === id) return goalsList[i].goal.tasks || []
+        return []
+    }
     function goalTasks(id) {
+        var rec = {}, rs = goalRecorded(id)
+        for (var r = 0; r < rs.length; r++) rec[rs[r].ref] = rs[r].parent || id
         var out = [], hs = oneEach(agentHosts)
         for (var i = 0; i < hs.length; i++) {
             var ts = hs[i].tasks || []
             for (var j = 0; j < ts.length; j++) {
-                var md = ts[j].metadata || {}
-                if (md["shrooms/goal"] === id) out.push({ host: hs[i], task: ts[j] })
+                var md = ts[j].metadata || {}, full = hs[i].name + "/" + ts[j].id
+                if (md["shrooms/goal"] === id || rec[full] !== undefined)
+                    out.push({ host: hs[i], task: ts[j], parent: md["shrooms/parent"] || rec[full] || id })
             }
         }
         return out
@@ -2714,7 +2724,7 @@ Item {
     function goalTree(id) {
         var ts = goalTasks(id), byParent = {}
         for (var i = 0; i < ts.length; i++) {
-            var p = (ts[i].task.metadata || {})["shrooms/parent"] || id
+            var p = ts[i].parent || id
             if (!byParent[p]) byParent[p] = []
             byParent[p].push(ts[i])
         }
@@ -2752,7 +2762,11 @@ Item {
     function openGoalSession(item) {
         if (!item || !item.host || !item.session) return
         var ss = item.host.sessions || []
-        for (var i = 0; i < ss.length; i++) if (ss[i].name === item.session) { openSession(item.host, ss[i]); return }
+        // openSession takes the session's name; given the session itself it
+        // opened a conversation with no name and another session's lines in
+        // it (the owner's first try, 2026-12-17).
+        for (var i = 0; i < ss.length; i++) if (ss[i].name === item.session) { openSession(hostFor(item.host, ss[i]), item.session); return }
+        openSession(item.host, item.session)
     }
     // The message typed, sent as a goal: its first turn, the title its first
     // line (ADR-096). Straight to the agent, not through the outbox: a goal
