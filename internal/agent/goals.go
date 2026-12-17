@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -222,26 +223,7 @@ func (m *Manager) goalKey(id string) string {
 // turn running now, if it runs under no goal, is taken under this one, so
 // what it asks from here on is linked (a goal marked after the fact).
 func (m *Manager) NewGoal(s *Session, title, text, why, by, msgID string, proposed bool) (Goal, error) {
-	title = strings.TrimSpace(title)
-	if title == "" {
-		title = titleFrom(text)
-	}
-	if title == "" {
-		return Goal{}, errors.New("a goal needs a title or a first message")
-	}
-	if r := []rune(title); len(r) > 200 {
-		title = string(r[:200])
-	}
-	now := time.Now()
-	g := &Goal{ID: m.globalID(newGoalID(s.Name())), Session: s.Name(), Title: title, State: GoalWorking,
-		Why: strings.TrimSpace(why), By: by, Created: now, Updated: now}
-	if proposed {
-		g.State = GoalProposed
-	}
-	m.goals.mu.Lock()
-	m.goals.goals[g.ID] = g
-	err := m.goals.save()
-	m.goals.mu.Unlock()
+	g, err := m.storeGoal(s.Name(), title, text, why, by, proposed)
 	if err != nil {
 		return Goal{}, err
 	}
@@ -263,6 +245,57 @@ func (m *Manager) NewGoal(s *Session, title, text, why, by, msgID string, propos
 		}
 	}
 	return copyGoal(g), nil
+}
+
+// storeGoal keeps a new goal led by session, and nothing else: no turn, no
+// event. A voice note's goal is made this way while the session is locked
+// for its queue.
+func (m *Manager) storeGoal(session, title, text, why, by string, proposed bool) (*Goal, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = titleFrom(text)
+	}
+	if title == "" {
+		return nil, errors.New("a goal needs a title or a first message")
+	}
+	if r := []rune(title); len(r) > 200 {
+		title = string(r[:200])
+	}
+	now := time.Now()
+	g := &Goal{ID: m.globalID(newGoalID(session)), Session: session, Title: title, State: GoalWorking,
+		Why: strings.TrimSpace(why), By: by, Created: now, Updated: now}
+	if proposed {
+		g.State = GoalProposed
+	}
+	m.goals.mu.Lock()
+	m.goals.goals[g.ID] = g
+	err := m.goals.save()
+	m.goals.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// spokenGoal is goalPrefix for a voice note: "Goal" said first comes out of
+// speech-to-text as "Goal," or "Goal." as often as "Goal:", so any of them
+// (the owner, 2026-12-17: "when I use a voice note, will it also work?").
+// "Goals are…" or "Goal is…" are only words.
+var spokenGoalRe = regexp.MustCompile(`(?is)^\s*goal\s*[:,.;!—–-]\s*(.+)$`)
+
+func spokenGoal(text string) (string, bool) {
+	m := spokenGoalRe.FindStringSubmatch(text)
+	if m == nil || strings.TrimSpace(m[1]) == "" {
+		return "", false
+	}
+	rest := strings.TrimSpace(m[1])
+	// "Goal. Ask …": the sentence after it starts the request; up-case its
+	// first letter when the transcript left it small after a comma.
+	if r := []rune(rest); len(r) > 0 {
+		r[0] = []rune(strings.ToUpper(string(r[0])))[0]
+		rest = string(r)
+	}
+	return rest, true
 }
 
 // goalPrefix is how the owner says a message is a goal without the apps'

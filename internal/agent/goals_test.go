@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -311,3 +313,49 @@ func TestAMessageSayingGoalIsOne(t *testing.T) {
 }
 
 func goalPrefixOK(s string) bool { _, ok := goalPrefix(s); return ok }
+
+// A voice note that starts with "Goal" is a goal, however the transcript
+// punctuates it; one that only mentions goals is a turn like any other.
+func TestASpokenGoalIsOne(t *testing.T) {
+	for in, want := range map[string]string{
+		"Goal: map the skills.":     "Map the skills.",
+		"Goal, ask every agent.":    "Ask every agent.",
+		"goal. Find the flaky test": "Find the flaky test",
+		"Goal — check the disks":    "Check the disks",
+	} {
+		if got, ok := spokenGoal(in); !ok || got != want {
+			t.Errorf("%q: %q %v, want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"Goals are hard.", "Goal is to win", "My goal: none", "Goal:"} {
+		if _, ok := spokenGoal(in); ok {
+			t.Errorf("%q taken for a goal", in)
+		}
+	}
+
+	m := newTestManager(t, t.TempDir())
+	m.Create("proj", t.TempDir())
+	s, _ := m.Get("proj")
+	tr, _ := fakeTools(t, "3")
+	tr.Bin = writeScript(t, "echo 'Goal, ask every agent for its skills.'")
+	m.STT = tr
+	audio := filepath.Join(t.TempDir(), "note.m4a")
+	os.WriteFile(audio, []byte("aac"), 0o600)
+	s.Voice(audio, "laptop", "v-goal", tr)
+	turn := waitFor(t, s, 0, func(e Event) bool { return e.Kind == "message" })
+	var d struct{ Text, Goal string }
+	json.Unmarshal(turn.Data, &d)
+	if d.Goal == "" || !strings.HasPrefix(d.Text, "[shrooms goal ") || !strings.HasSuffix(d.Text, "Ask every agent for its skills.") {
+		t.Fatalf("the turn: %s", turn.Data)
+	}
+	if g, ok := m.goals.get(d.Goal); !ok || g.Title != "Ask every agent for its skills." || g.By != "laptop" {
+		t.Errorf("the goal: %+v %v", g, ok)
+	}
+}
+
+func writeScript(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "stt")
+	os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755)
+	return p
+}

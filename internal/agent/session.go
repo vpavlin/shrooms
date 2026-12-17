@@ -1052,6 +1052,7 @@ func (s *Session) SendID(text, by, id string) (duplicate bool, err error) {
 // message that came after one.
 type queuedTurn struct {
 	id, by, text string
+	goal         string // a voice note that said "Goal …": the goal made of it (ADR-096)
 	voice        string // the recording, for a voice note
 	ready        bool   // text is what to send
 	failed       error  // the voice note could not be transcribed
@@ -1065,6 +1066,9 @@ func (s *Session) drain() {
 		s.queued = s.queued[1:]
 		err := t.failed
 		if err == nil {
+			if t.goal != "" {
+				s.next = &TurnContext{Goal: t.goal, Parent: t.goal}
+			}
 			err = s.send(t.text, t.by, map[string]any{"id": t.id, "voice": t.voice})
 		}
 		switch {
@@ -1167,8 +1171,20 @@ func (s *Session) transcribe(path, by, id string, stt *Transcriber) {
 		if err == nil && strings.TrimSpace(text) == "" {
 			err = errors.New("nothing was heard in it")
 		}
+		// "Goal, …" said first makes it a goal, as "Goal: …" typed does
+		// (ADR-096): its first turn is the rest of what was said.
+		var g *Goal
+		if rest, ok := spokenGoal(text); err == nil && ok && s.m.goals != nil {
+			if made, gerr := s.m.storeGoal(s.Name(), "", rest, "", by, false); gerr == nil {
+				g, text = made, goalHeader(*made)+rest
+			}
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if g != nil {
+			s.record("goal", by, map[string]string{"id": g.ID, "title": g.Title, "state": g.State})
+			s.lead, t.goal = g.ID, g.ID
+		}
 		if err != nil {
 			t.failed = err
 		} else {
