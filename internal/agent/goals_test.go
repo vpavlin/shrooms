@@ -194,7 +194,7 @@ func TestGoalsSurviveARestart(t *testing.T) {
 	m := newTestManager(t, dir)
 	m.Create("proj", t.TempDir())
 	s, _ := m.Get("proj")
-	g, err := m.NewGoal(s, "Storage 0.4 everywhere", "", "", "owner", false)
+	g, err := m.NewGoal(s, "Storage 0.4 everywhere", "", "", "owner", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,3 +271,43 @@ func TestAGoalRecordsItsTasks(t *testing.T) {
 		t.Errorf("tasks: %+v", got.Tasks)
 	}
 }
+
+// "Goal: …" written to a session by the owner is a goal; by an agent's
+// session, only words. And a goal made without a message takes the turn
+// running now under it.
+func TestAMessageSayingGoalIsOne(t *testing.T) {
+	r := newA2A(t)
+	s, _ := r.m.Get("proj")
+	code, out := post(t, r.local.URL+"/v1/sessions/proj/messages", "", map[string]string{"text": "goal: Map every agent's skills.\nAsk each one.", "id": "d-1"})
+	if code != http.StatusAccepted || out["goal"] == nil {
+		t.Fatalf("owner: %d %v", code, out)
+	}
+	g := out["goal"].(map[string]any)
+	if g["title"] != "Map every agent's skills." || g["state"] != GoalWorking {
+		t.Errorf("goal: %v", g)
+	}
+	turn := waitFor(t, s, 0, func(e Event) bool { return e.Kind == "message" })
+	if !strings.Contains(string(turn.Data), "[shrooms goal ") || strings.Contains(string(turn.Data), "goal: Map") {
+		t.Errorf("turn: %s", turn.Data)
+	}
+	if code, out := post(t, r.local.URL+"/v1/sessions/proj/messages", "", map[string]string{"text": "goal: Map every agent's skills.", "id": "d-1"}); code != http.StatusOK || out["duplicate"] != true {
+		t.Errorf("sent again: %d %v", code, out)
+	}
+	if goalPrefixOK("Goal:") || !goalPrefixOK("GOAL: x") || goalPrefixOK("goals: x") {
+		t.Error("prefix")
+	}
+
+	// Marked after the fact: the turn running now is taken under it.
+	r.m.Create("other", t.TempDir())
+	o, _ := r.m.Get("other")
+	o.Send("look into the flaky test", "laptop")
+	code, out = post(t, r.local.URL+"/v1/goals", "", map[string]string{"session": "other", "title": "Fix the flaky test"})
+	if code != http.StatusCreated {
+		t.Fatalf("marking: %d %v", code, out)
+	}
+	if c := o.Context(); c.Goal != out["id"] {
+		t.Errorf("the running turn was not taken under it: %+v", c)
+	}
+}
+
+func goalPrefixOK(s string) bool { _, ok := goalPrefix(s); return ok }

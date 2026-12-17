@@ -566,6 +566,26 @@ func (h *handler) message(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
+	// "Goal: …" from the owner is a goal (ADR-096), from any app; from an
+	// agent's session it is only words.
+	if rest, ok := goalPrefix(req.Text); ok {
+		if sender, _ := h.sender(r); sender == "" {
+			s.mu.Lock()
+			dup := s.seen(req.ID)
+			s.mu.Unlock()
+			if dup {
+				writeJSON(w, http.StatusOK, map[string]bool{"duplicate": true})
+				return
+			}
+			g, err := h.m.NewGoal(s, "", rest, "", h.caller(r), req.ID, false)
+			if err != nil {
+				fail(w, http.StatusConflict, err)
+				return
+			}
+			writeJSON(w, http.StatusAccepted, map[string]any{"goal": g})
+			return
+		}
+	}
 	dup, err := s.SendID(req.Text, h.caller(r), req.ID)
 	if err != nil {
 		fail(w, http.StatusConflict, err)

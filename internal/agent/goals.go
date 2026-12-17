@@ -216,9 +216,12 @@ func (m *Manager) goalKey(id string) string {
 }
 
 // NewGoal makes a goal led by s and starts it: text is its first turn, sent
-// as by. A proposed goal (an agent's) is kept and nothing is sent: the owner
-// confirms it first.
-func (m *Manager) NewGoal(s *Session, title, text, why, by string, proposed bool) (Goal, error) {
+// as by, with the device's message id (msgID) when it came from an outbox. A
+// proposed goal (an agent's) is kept and nothing is sent: the owner confirms
+// it first. Without text the goal is made of the work already going: the
+// turn running now, if it runs under no goal, is taken under this one, so
+// what it asks from here on is linked (a goal marked after the fact).
+func (m *Manager) NewGoal(s *Session, title, text, why, by, msgID string, proposed bool) (Goal, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		title = titleFrom(text)
@@ -248,12 +251,30 @@ func (m *Manager) NewGoal(s *Session, title, text, why, by string, proposed bool
 	if !proposed {
 		s.leadGoal(g.ID)
 		if strings.TrimSpace(text) != "" {
-			if err := s.SendTurn(goalHeader(*g)+text, by, "", g.ID, g.ID); err != nil {
+			if err := s.SendTurn(goalHeader(*g)+text, by, msgID, g.ID, g.ID); err != nil {
 				return copyGoal(g), err
 			}
+		} else {
+			s.mu.Lock()
+			if s.turn.Goal == "" {
+				s.turn = TurnContext{Goal: g.ID, Parent: g.ID}
+			}
+			s.mu.Unlock()
 		}
 	}
 	return copyGoal(g), nil
+}
+
+// goalPrefix is how the owner says a message is a goal without the apps'
+// button: "Goal: …" at its start, whatever the case. The owner wrote exactly
+// that to a session on 2026-12-17 and expected a goal.
+func goalPrefix(text string) (string, bool) {
+	t := strings.TrimSpace(text)
+	if len(t) < 5 || !strings.EqualFold(t[:5], "goal:") {
+		return "", false
+	}
+	rest := strings.TrimSpace(t[5:])
+	return rest, rest != ""
 }
 
 // titleFrom is a goal's title from its first message: the first line, or,
@@ -450,7 +471,7 @@ func (h *handler) goalsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	g, err := h.m.NewGoal(s, req.Title, req.Text, req.Why, by, req.Proposed)
+	g, err := h.m.NewGoal(s, req.Title, req.Text, req.Why, by, "", req.Proposed)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
