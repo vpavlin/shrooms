@@ -2717,7 +2717,10 @@ Item {
         rows.sort(function(a, b) { return a.rank - b.rank || String(b.goal.updated).localeCompare(String(a.goal.updated)) })
         return rows
     }
-    readonly property var goalRowList: goalRows(goalsList)
+    // Archived goals are kept and hidden: shown only when asked for.
+    property bool goalsShowArchived: false
+    readonly property int goalsArchived: goalsList.filter(function(e) { return e.goal.archived === true }).length
+    readonly property var goalRowList: goalRows(goalsList.filter(function(e) { return goalsShowArchived ? e.goal.archived === true : e.goal.archived !== true }))
     readonly property int goalsWaiting: goalRowList.reduce(function(n, r) { return n + (r.goal.state !== "done" ? r.waiting.length : 0) }, 0)
     // A goal's tasks as a tree, by the task or goal each was asked from:
     // [{depth, host, task}], the goal's own children first.
@@ -2751,6 +2754,10 @@ Item {
     function goalPath(id) { return "/v1/goals/" + encodeURIComponent(id) }
     function setGoalState(row, state, summary) {
         var r = agentCall("agentPost", [row.host.address, goalPath(row.goal.id) + "/state", JSON.stringify({ state: state, summary: summary || "" })])
+        if (r !== null) Qt.callLater(refreshGoals)
+    }
+    function archiveGoal(row, on) {
+        var r = agentCall("agentPost", [row.host.address, goalPath(row.goal.id) + "/archive", JSON.stringify({ archived: on })])
         if (r !== null) Qt.callLater(refreshGoals)
     }
     function goalTint(state) {
@@ -5018,6 +5025,9 @@ Item {
             Text { text: "AGENTS · GOALS"; color: cPhosphor; font.family: "monospace"; font.pixelSize: root.fs(12); font.letterSpacing: 1.5 }
             Text { visible: root.goalsWaiting > 0; text: root.goalsWaiting + " waiting on you"; color: cAmber; font.family: "monospace"; font.pixelSize: root.fs(10) }
             Item { Layout.fillWidth: true }
+            Lnk { visible: root.goalsArchived > 0 || root.goalsShowArchived
+                  text: root.goalsShowArchived ? "← current" : "archived (" + root.goalsArchived + ")"; base: cAsh; font.pixelSize: root.fs(10)
+                  onClicked: { root.goalsShowArchived = !root.goalsShowArchived; root.goalOpen = "" } }
             Lnk { text: "refresh"; base: cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.refreshGoals) }
             Lnk { objectName: "goalsToBoard"; text: "board"; base: cAsh; font.pixelSize: root.fs(10); onClicked: { root.hideGoals(); Qt.callLater(root.showBoard) } }
             Lnk { objectName: "goalsToList"; text: "list"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.hideGoals() }
@@ -5026,7 +5036,7 @@ Item {
             Layout.fillWidth: true
             visible: root.goalRowList.length === 0
             wrapMode: Text.Wrap
-            text: "No goals yet. In a session, write what you want done and press AS GOAL instead of SEND: it becomes a goal led by that session, and every task it leads to is linked to it. Agents may also propose goals for you to confirm."
+            text: root.goalsShowArchived ? "No archived goals." : "No goals yet. In a session, write what you want done and press AS GOAL instead of SEND, or start the message (typed or spoken) with \"Goal:\". It becomes a goal led by that session, and every task it leads to is linked to it. Agents may also propose goals for you to confirm."
             color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
         }
         ScrollView {
@@ -5105,6 +5115,8 @@ Item {
                                 Lnk { visible: gcard.g.state === "proposed-done"; text: "not yet"; base: cAmber; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "working") }
                                 Lnk { visible: gcard.g.state === "working"; text: "close"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "done") }
                                 Lnk { visible: gcard.g.state === "done"; text: "reopen"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "working") }
+                                Lnk { visible: gcard.g.state === "done"; text: gcard.g.archived ? "unarchive" : "archive"; base: cAsh; font.pixelSize: root.fs(10)
+                                      onClicked: root.archiveGoal(gcard.modelData, !gcard.g.archived) }
                                 Lnk { text: "open " + gcard.g.session; base: cAsh; font.pixelSize: root.fs(10)
                                       onClicked: root.openGoalSession({ host: gcard.modelData.host, session: gcard.g.session }) }
                                 Lnk { text: gcard.opened ? "less" : "more"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.goalOpen = gcard.opened ? "" : gcard.g.id }

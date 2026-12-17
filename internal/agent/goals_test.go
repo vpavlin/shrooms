@@ -398,3 +398,33 @@ func TestATaskReplyRunsUnderItsOwnGoal(t *testing.T) {
 		t.Errorf("the owner's turn: %+v, want %s", c, second)
 	}
 }
+
+// The owner archives a done goal and brings it back; an open one, or an
+// agent, cannot; and nothing is dropped however old.
+func TestGoalsAreArchivedNotDeleted(t *testing.T) {
+	r := newA2A(t)
+	_, g := post(t, r.local.URL+"/v1/goals", "", map[string]string{"session": "proj", "title": "Old work"})
+	path := r.local.URL + "/v1/goals/" + url.PathEscape(g["id"].(string))
+	if code, _ := post(t, path+"/archive", "", map[string]bool{"archived": true}); code != http.StatusConflict {
+		t.Errorf("an open goal archived: %d", code)
+	}
+	post(t, path+"/state", "", map[string]string{"state": GoalDone})
+	if code, _ := post(t, path+"/archive", "proj", map[string]bool{"archived": true}); code != http.StatusForbidden {
+		t.Errorf("an agent archived a goal: %d", code)
+	}
+	if code, out := post(t, path+"/archive", "", map[string]bool{"archived": true}); code != http.StatusOK || out["archived"] != true {
+		t.Fatalf("archiving: %d %v", code, out)
+	}
+	// Reopened, it is no longer archived.
+	if _, out := post(t, path+"/state", "", map[string]string{"state": GoalWorking}); out["archived"] == true {
+		t.Errorf("reopened but still archived: %v", out)
+	}
+	// Old and done: still kept.
+	r.m.goals.change(g["id"].(string), func(g *Goal) error {
+		g.State, g.Updated = GoalDone, g.Updated.AddDate(-1, 0, 0)
+		return nil
+	})
+	if _, ok := r.m.goals.get(g["id"].(string)); !ok {
+		t.Error("a year-old done goal was dropped")
+	}
+}

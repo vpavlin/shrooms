@@ -34,16 +34,19 @@ const (
 
 // Goal is one request and its progress.
 type Goal struct {
-	ID      string     `json:"id"` // MACHINE/SESSION:gID, as task ids are named
-	Session string     `json:"session"`
-	Title   string     `json:"title"`
-	State   string     `json:"state"`
-	Why     string     `json:"why,omitempty"`     // a proposed goal's reason
-	Summary string     `json:"summary,omitempty"` // with proposed-done and done
-	By      string     `json:"by,omitempty"`      // who made it
-	Created time.Time  `json:"created"`
-	Updated time.Time  `json:"updated"`
-	Log     []GoalLine `json:"log,omitempty"`
+	ID      string `json:"id"` // MACHINE/SESSION:gID, as task ids are named
+	Session string `json:"session"`
+	Title   string `json:"title"`
+	State   string `json:"state"`
+	Why     string `json:"why,omitempty"`     // a proposed goal's reason
+	Summary string `json:"summary,omitempty"` // with proposed-done and done
+	// Archived is a done goal put away by the owner: kept, not shown among
+	// the others. Goals are never deleted by the agent.
+	Archived bool       `json:"archived,omitempty"`
+	By       string     `json:"by,omitempty"` // who made it
+	Created  time.Time  `json:"created"`
+	Updated  time.Time  `json:"updated"`
+	Log      []GoalLine `json:"log,omitempty"`
 	// Tasks are the tasks asked under it, as their askers recorded them: the
 	// tree, even where a receiver's agent is too old to keep shrooms/goal on
 	// the task (2026-12-17: the first real goal fanned out to four machines
@@ -98,17 +101,13 @@ func openGoalStore(dir string) (*goalStore, error) {
 	return st, nil
 }
 
-// keepDoneGoals is how long a finished goal stays readable.
-const keepDoneGoals = 30 * 24 * time.Hour
-
-// save writes the store. Called with st.mu held.
+// save writes the store. Called with st.mu held. Nothing is dropped: a
+// finished goal is the record of what was asked and what came of it, and the
+// owner archives what they no longer want to see (2026-12-17; it was dropped
+// 30 days after it was done).
 func (st *goalStore) save() error {
 	var gs []*Goal
-	for id, g := range st.goals {
-		if !g.open() && time.Since(g.Updated) > keepDoneGoals {
-			delete(st.goals, id)
-			continue
-		}
+	for _, g := range st.goals {
 		gs = append(gs, g)
 	}
 	sort.Slice(gs, func(i, j int) bool { return gs[i].Created.Before(gs[j].Created) })
@@ -404,6 +403,9 @@ func (m *Manager) SetGoalState(id, state, summary, by string, owner bool) (Goal,
 			return fmt.Errorf("state %q: working, proposed-done or done", state)
 		}
 		g.State = state
+		if state != GoalDone {
+			g.Archived = false
+		}
 		if summary = strings.TrimSpace(summary); summary != "" {
 			g.Summary = summary
 		}
@@ -434,6 +436,22 @@ func goalHeader(g Goal) string {
 		"while working on it are linked to it by themselves. When something changes — a step done, a finding, a blocker — "+
 		"post a line or two with the shrooms tool goal_update; the owner reads those instead of this conversation. When it "+
 		"is finished, call goal_update with state \"proposed-done\" and a summary; the owner closes it.]\n\n", g.ID, g.Title)
+}
+
+// ArchiveGoal puts a done goal away, or brings it back.
+func (m *Manager) ArchiveGoal(id string, archived bool, by string) (Goal, error) {
+	return m.goals.change(m.goalKey(id), func(g *Goal) error {
+		if archived && g.State != GoalDone {
+			return fmt.Errorf("goal %s is %s: close it before archiving it", g.ID, g.State)
+		}
+		g.Archived = archived
+		word := "archived"
+		if !archived {
+			word = "unarchived"
+		}
+		g.Log = append(g.Log, GoalLine{At: time.Now(), By: by, Text: "→ " + word})
+		return nil
+	})
 }
 
 func ifSummary(s string) string {
@@ -596,6 +614,26 @@ func (h *handler) goalTask(w http.ResponseWriter, r *http.Request) {
 	}
 	by, _ := h.goalCaller(r)
 	g, err := h.m.GoalTaskAsked(r.PathValue("id"), req.Task, req.Parent, by)
+	if err != nil {
+		fail(w, goalErrCode(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, g)
+}
+
+// goalArchive: POST {archived}: the owner puts a done goal away or back.
+func (h *handler) goalArchive(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Archived bool }
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	by, agentAsks := h.goalCaller(r)
+	if agentAsks {
+		fail(w, http.StatusForbidden, errors.New("only the owner archives a goal"))
+		return
+	}
+	g, err := h.m.ArchiveGoal(r.PathValue("id"), req.Archived, by)
 	if err != nil {
 		fail(w, goalErrCode(err), err)
 		return
