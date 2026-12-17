@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -413,6 +414,16 @@ func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"path": path})
 }
 
+// readAway reads an upload this handler is refusing or does not need, up to
+// MaxUpload, so its sender is answered. net/http reads on past an unread body
+// only so far, then closes the connection under the sender, who is still
+// writing: the apps saw "Connection reset by peer" for a voice note sent to a
+// machine without speech-to-text, and for one sent twice, instead of the
+// answer (bosgame-ab27, 2026-12-17).
+func readAway(r *http.Request) {
+	io.Copy(io.Discard, io.LimitReader(r.Body, MaxUpload))
+}
+
 // transcribe keeps a voice note like any other file and returns its text,
 // transcribed on this machine: ?name=<file name>&lang=<code or auto>. The
 // phone puts the text in the message box, to be read and corrected first.
@@ -422,6 +433,7 @@ func (h *handler) transcribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.m.STT == nil {
+		readAway(r)
 		fail(w, http.StatusNotImplemented, fmt.Errorf("no speech-to-text on this machine: see shrooms-agent --help (-stt-model)"))
 		return
 	}
@@ -586,6 +598,7 @@ func (h *handler) voice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.m.STT == nil {
+		readAway(r)
 		fail(w, http.StatusNotImplemented, fmt.Errorf("no speech-to-text on this machine: see shrooms-agent --help (-stt-model)"))
 		return
 	}
@@ -594,6 +607,7 @@ func (h *handler) voice(w http.ResponseWriter, r *http.Request) {
 	dup := s.seen(id)
 	s.mu.Unlock()
 	if dup {
+		readAway(r)
 		writeJSON(w, http.StatusOK, map[string]bool{"duplicate": true})
 		return
 	}
