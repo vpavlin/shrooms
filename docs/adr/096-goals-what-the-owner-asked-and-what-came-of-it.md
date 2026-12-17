@@ -8,7 +8,14 @@ GOAL to a pi session on the local Qwen4, which asked a second session, posted
 three status lines and proposed it done; the panel showed the task, the lines
 and "close it", and closing it reached the agent. The first title was the
 whole first line of a one-paragraph request; titles are now its first
-sentence. Android's Goals view is next. Proposed the same day, after the owner wrote: "I
+sentence. Android's Goals view is next. The same day, after the owner's own use: goals list the tasks asked under them
+whatever the receiver's agent runs (the asker records each); "Goal: …" typed or
+spoken makes a goal; a task's reply runs under that task's goal (a session
+leading two goals reported to the wrong one); goals are archived, never
+deleted. And the panel was redone after a review by bosgame-ab27/ui-ux, within
+Shrooms' own design language: sections WAITING ON YOU / IN PROGRESS / DONE,
+proposed and proposed-done counted as waiting, in amber, with two pills;
+titles of at most 60 characters with the whole request kept as the brief. Proposed the same day, after the owner wrote: "I
 would actually be the source of some of the tasks … I paste it into one of the
 agents' windows and I have no clue what the progress is, what the state is,
 what that task fans out to."

@@ -1460,7 +1460,12 @@ Item {
             var d = e.data || {}
             // A turn the agent's harness started itself (a heartbeat, a chat
             // bridge) is labelled by where it came from, not as yours.
-            if (e.kind === "message") add(e, { kind: "you", text: d.text || "", by: e.by || "", voice: !!d.voice, outside: !!d.outside })
+            if (e.kind === "message") {
+                // A goal's first turn carries the agent's instructions before
+                // the owner's words: shown as a chip and the words, once.
+                var ge = goalEnvelope(d.text || "")
+                add(e, { kind: "you", text: ge ? ge.rest : (d.text || ""), goal: ge ? ge.title : "", by: e.by || "", voice: !!d.voice, outside: !!d.outside })
+            }
             else if (e.kind === "voice" && !sentIds[d.id] && lastVoice[d.id] === e.seq)
                 add(e, { kind: "voicenote", id: d.id, error: d.status === "failed", text: d.error || "" })
             else if (e.kind === "stopped") add(e, { kind: "note", text: "asleep; the next message wakes it" })
@@ -1743,8 +1748,14 @@ Item {
         rebuildChat()
     }
     Timer { id: litTimer; interval: 4000; onTriggered: root.agentLit = 0 }
+    // "[shrooms goal ID: TITLE]\n[This is a goal …]\n\n" before the owner's
+    // words (agent goals.go, goalHeader): the title and the words.
+    function goalEnvelope(t) {
+        var m = /^\[shrooms goal [^\s\]]+: ([^\n]*)\]\n\[This is a goal[^\n]*\]\n\n([\s\S]*)$/.exec(String(t))
+        return m ? { title: m[1], rest: m[2] } : null
+    }
     function row(it) {
-        return { key: it.key, seq: it.seq || 0, kind: it.kind, text: it.text || "", by: it.by || "", time: it.time || 0,
+        return { key: it.key, seq: it.seq || 0, kind: it.kind, text: it.text || "", by: it.by || "", time: it.time || 0, goal: it.goal || "",
                  earlier: !!it.earlier, error: !!it.error, pid: it.id || "", tool: it.tool || "",
                  description: it.description || "", open: !!it.open, answer: it.answer || "", qjson: it.qjson || "",
                  voice: !!it.voice, outside: !!it.outside, blob: JSON.stringify(it) }
@@ -2721,7 +2732,41 @@ Item {
     property bool goalsShowArchived: false
     readonly property int goalsArchived: goalsList.filter(function(e) { return e.goal.archived === true }).length
     readonly property var goalRowList: goalRows(goalsList.filter(function(e) { return goalsShowArchived ? e.goal.archived === true : e.goal.archived !== true }))
-    readonly property int goalsWaiting: goalRowList.reduce(function(n, r) { return n + (r.goal.state !== "done" ? r.waiting.length : 0) }, 0)
+    // A goal asks something of the owner when an agent proposed it or says it
+    // is done, or when something under it waits on them.
+    function goalAsks(row) {
+        return row.goal.state === "proposed" || row.goal.state === "proposed-done" || (row.goal.state !== "done" && row.waiting.length > 0)
+    }
+    readonly property int goalsWaiting: goalRowList.reduce(function(n, r) {
+        if (r.goal.state === "done") return n
+        return n + r.waiting.length + (r.goal.state === "proposed" || r.goal.state === "proposed-done" ? 1 : 0)
+    }, 0)
+    property bool goalsDoneOpen: false
+    // The cards of one section: asks (waiting on the owner), working, done.
+    function goalSection(kind) {
+        return goalRowList.filter(function(r) {
+            if (kind === "asks") return goalAsks(r)
+            if (kind === "done") return r.goal.state === "done" && !goalAsks(r)
+            return r.goal.state !== "done" && !goalAsks(r)
+        })
+    }
+    // What agents said, without the agent's own state markers ("→ working"),
+    // which the card says already; newest first.
+    function goalUpdates(g) {
+        var bare = ["working", "proposed-done", "proposed done", "done", "in progress"]
+        return (g.log || []).filter(function(l) {
+            var t = String(l.text).trim()
+            return t.indexOf("→ ") !== 0 && bare.indexOf(t.toLowerCase().replace(/\.$/, "")) < 0
+        }).slice(-20).reverse()
+    }
+    function goalLastLine(g) {
+        var u = goalUpdates(g)
+        return u.length > 0 ? u[0] : null
+    }
+    function taskDot(word) {
+        return word === "completed" ? cAsh : (word === "input-required" || word === "auth-required") ? cAmber
+             : word === "failed" || word === "rejected" || word === "stalled" ? cRust : cPhosphor
+    }
     // A goal's tasks as a tree, by the task or goal each was asked from:
     // [{depth, host, task}], the goal's own children first.
     function goalTree(id) {
@@ -2751,6 +2796,9 @@ Item {
         }
         return out
     }
+    function escapeHtml(t) {
+        return String(t || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    }
     function goalPath(id) { return "/v1/goals/" + encodeURIComponent(id) }
     function setGoalState(row, state, summary) {
         var r = agentCall("agentPost", [row.host.address, goalPath(row.goal.id) + "/state", JSON.stringify({ state: state, summary: summary || "" })])
@@ -2760,11 +2808,14 @@ Item {
         var r = agentCall("agentPost", [row.host.address, goalPath(row.goal.id) + "/archive", JSON.stringify({ archived: on })])
         if (r !== null) Qt.callLater(refreshGoals)
     }
-    function goalTint(state) {
-        return state === "done" ? cAsh : state === "proposed" ? cViolet : state === "proposed-done" ? cSky : cPhosphor
+    // Status colours only, as the Shrooms palette means them: amber for what
+    // waits on the owner, phosphor for work going, ash for finished.
+    function goalTint(row) {
+        if (goalAsks(row)) return cAmber
+        return row.goal.state === "done" ? cAsh : cPhosphor
     }
     function goalStateWord(state) {
-        return state === "proposed" ? "proposed by an agent" : state === "proposed-done" ? "says it is done" : state
+        return state === "proposed" ? "asks to start" : state === "proposed-done" ? "done? confirm" : state
     }
     function openGoalSession(item) {
         if (!item || !item.host || !item.session) return
@@ -2782,7 +2833,7 @@ Item {
         if (!agentOpen || text.trim() === "") return false
         var r = agentCall("agentPost", [agentOpen.address, "/v1/goals", JSON.stringify({ session: agentOpen.session, text: text.trim() })])
         if (r === null) return false
-        root.said = "sent as a goal: " + (r.title || "") + " — see goals"
+        root.said = "◆ goal started: " + (r.title || "")
         root.saidBad = false
         root.chatStick = true
         var d = Object.assign({}, drafts); delete d[draftKey(agentOpen)]; root.drafts = d; draftSave.restart()
@@ -4913,10 +4964,15 @@ Item {
         id: lnk
         signal clicked()
         property color base: cPhosphor
+        // A hint on hover, through the one shared hint (an attached ToolTip
+        // can outlive its row and crash Basecamp).
+        property string tip: ""
+        Component.onDestruction: if (tip !== "") root.showHint(lnk, "")
         color: lnkMouse.containsMouse ? cBone : base
         font.family: "monospace"; font.pixelSize: root.fs(11)
         font.underline: lnkMouse.containsMouse
-        MouseArea { id: lnkMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: lnk.clicked() }
+        MouseArea { id: lnkMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: lnk.clicked()
+                    onContainsMouseChanged: if (lnk.tip !== "") root.showHint(lnk, containsMouse ? lnk.tip : "") }
     }
 
     // One session on the board: its name, machine and state, its last lines
@@ -5015,8 +5071,153 @@ Item {
     // tasks between agents, a dashed curve from the asker to the worker,
     // coloured by how the task stands; one being worked on moves.
     // The owner's goals (ADR-096): what they asked, how far each has got,
-    // and what in it waits on them. One opened shows its tasks as a tree
-    // (who asked whom), its status lines, and what to do.
+    // and what in it waits on them. In sections by what each asks of the
+    // owner, after a review by bosgame-ab27/ui-ux (2026-12-17): the one state
+    // the owner had to act on was sky, uncounted, its buttons like "more".
+    component GoalPill: Text {
+        id: gpill
+        signal clicked()
+        property color tint: cAsh
+        color: gpillMouse.containsMouse ? cVoid : tint
+        font.family: "monospace"; font.pixelSize: root.fs(10)
+        leftPadding: root.sz(10); rightPadding: root.sz(10); topPadding: root.sz(4); bottomPadding: root.sz(4)
+        Rectangle { anchors.fill: parent; z: -1; radius: root.sz(10); color: gpillMouse.containsMouse ? gpill.tint : "transparent"; border.color: gpill.tint }
+        MouseArea { id: gpillMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: gpill.clicked() }
+    }
+    component GoalSectionHead: Text {
+        Layout.topMargin: root.sz(8)
+        color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(9); font.letterSpacing: 1.5
+    }
+    component GoalCard: Rectangle {
+        id: gcard
+        required property var modelData
+        readonly property var g: modelData.goal
+        readonly property bool opened: root.goalOpen === g.id
+        readonly property bool asks: root.goalAsks(modelData)
+        readonly property var last: root.goalLastLine(g)
+        Layout.fillWidth: true
+        Layout.maximumWidth: root.sz(900)
+        implicitHeight: gcol.implicitHeight + root.sz(20)
+        color: cardMouse.containsMouse && !opened ? Qt.lighter(cPanel, 1.25) : cPanel
+        radius: root.sz(8)
+        border.color: asks ? cAmber : opened ? cPhosphor : cLine
+        opacity: g.state === "done" && !opened ? 0.65 : 1
+        // The whole card opens it; its pills and links sit above this.
+        MouseArea { id: cardMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: root.goalOpen = gcard.opened ? "" : gcard.g.id }
+        ColumnLayout {
+            id: gcol
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: root.sz(10) }
+            spacing: root.sz(5)
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: root.sz(8)
+                Text { text: "◆"; color: root.goalTint(gcard.modelData); font.pixelSize: root.fs(12) }
+                Text { Layout.fillWidth: true; text: gcard.g.title; color: cBone; elide: Text.ElideRight
+                       font.family: "monospace"; font.pixelSize: root.fs(13); font.bold: true }
+                Text { text: root.goalStateWord(gcard.g.state); color: root.goalTint(gcard.modelData); font.family: "monospace"; font.pixelSize: root.fs(10) }
+            }
+            // Who leads it, where, and how big and old it is.
+            Text {
+                Layout.fillWidth: true
+                text: gcard.g.session + " @" + gcard.modelData.host.name + "  ·  " +
+                      (root.goalTasks(gcard.g.id).length === 1 ? "1 task" : root.goalTasks(gcard.g.id).length + " tasks") + "  ·  " +
+                      root.planAge(Date.parse(gcard.g.created)).replace(" ago", "")
+                color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); elide: Text.ElideRight
+            }
+            // What it asks of the owner, said once.
+            Text {
+                Layout.fillWidth: true; Layout.maximumWidth: root.sz(680)
+                visible: gcard.g.state === "proposed-done" && (gcard.g.summary || "") !== ""
+                text: "<font color='" + cAsh + "'>result </font>" + root.escapeHtml(gcard.g.summary || "")
+                textFormat: Text.StyledText; color: cBone; wrapMode: Text.Wrap; font.family: "monospace"; font.pixelSize: root.fs(11)
+                maximumLineCount: gcard.opened ? 40 : 3; elide: Text.ElideRight
+            }
+            Text {
+                Layout.fillWidth: true; Layout.maximumWidth: root.sz(680)
+                visible: gcard.g.state === "proposed" && (gcard.g.why || "") !== ""
+                text: "<font color='" + cAsh + "'>why </font>" + root.escapeHtml(gcard.g.why || "")
+                textFormat: Text.StyledText; color: cBone; wrapMode: Text.Wrap; font.family: "monospace"; font.pixelSize: root.fs(11)
+            }
+            Text {
+                Layout.fillWidth: true; Layout.maximumWidth: root.sz(680)
+                visible: !gcard.opened && gcard.g.state !== "proposed-done" && gcard.last !== null
+                text: gcard.last ? gcard.last.text : ""
+                color: cBone; opacity: 0.85; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                font.family: "monospace"; font.pixelSize: root.fs(11)
+            }
+            // Under it, what waits on the owner: each with the one thing to do.
+            Repeater {
+                model: gcard.g.state !== "done" ? gcard.modelData.waiting : []
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: root.sz(8)
+                    Text { text: "●"; color: cAmber; font.pixelSize: root.fs(10) }
+                    Text { Layout.fillWidth: true; text: modelData.text; color: cBone; elide: Text.ElideRight; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                    Lnk { text: modelData.what; base: cAmber; font.pixelSize: root.fs(10); onClicked: root.openGoalSession(modelData) }
+                }
+            }
+            // Navigation left, as links; the decision right, as pills.
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: root.sz(2)
+                spacing: root.sz(12)
+                Lnk { text: "open " + gcard.g.session; base: cAsh; font.pixelSize: root.fs(10)
+                      onClicked: root.openGoalSession({ host: gcard.modelData.host, session: gcard.g.session }) }
+                Lnk { text: gcard.opened ? "less" : "more"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.goalOpen = gcard.opened ? "" : gcard.g.id }
+                Item { Layout.fillWidth: true }
+                GoalPill { visible: gcard.g.state === "proposed-done"; text: "✓ confirm done"; tint: cPhosphor; onClicked: root.setGoalState(gcard.modelData, "done") }
+                GoalPill { visible: gcard.g.state === "proposed-done"; text: "not yet"; onClicked: root.setGoalState(gcard.modelData, "working") }
+                GoalPill { visible: gcard.g.state === "proposed"; text: "take it on"; tint: cPhosphor; onClicked: root.setGoalState(gcard.modelData, "working") }
+                GoalPill { visible: gcard.g.state === "proposed"; text: "decline"; onClicked: root.setGoalState(gcard.modelData, "done", "declined") }
+            }
+            // Opened: the tasks as aligned rows, then the updates, then the
+            // acts that are rarely wanted.
+            GoalSectionHead { visible: gcard.opened && (gcard.g.brief || "") !== ""; text: "ASKED" }
+            Text { visible: gcard.opened && (gcard.g.brief || "") !== ""; Layout.fillWidth: true; Layout.maximumWidth: root.sz(680)
+                   text: gcard.g.brief || ""; color: cBone; opacity: 0.85; wrapMode: Text.Wrap; font.family: "monospace"; font.pixelSize: root.fs(10) }
+            GoalSectionHead { visible: gcard.opened; text: "TASKS" }
+            Text { visible: gcard.opened && root.goalTree(gcard.g.id).length === 0; text: "no tasks yet"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+            Repeater {
+                model: gcard.opened ? root.goalTree(gcard.g.id) : []
+                delegate: RowLayout {
+                    required property var modelData
+                    readonly property var md: modelData.task.metadata || {}
+                    readonly property string word: root.taskStateWord(modelData.task)
+                    Layout.fillWidth: true; Layout.maximumWidth: root.sz(780)
+                    Layout.leftMargin: root.sz(16) * modelData.depth
+                    spacing: root.sz(8)
+                    Text { text: "●"; color: root.taskDot(parent.word); font.pixelSize: root.fs(9) }
+                    Text { Layout.fillWidth: true; text: md["shrooms/title"] || String((modelData.task.history && modelData.task.history[0] && modelData.task.history[0].parts && modelData.task.history[0].parts[0].text) || "a task").split("\n")[0]
+                           color: cBone; elide: Text.ElideRight; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                    Text { text: (md["shrooms/session"] || "") + " @" + modelData.host.name; color: root.meshTint(modelData.host.mesh || ""); font.family: "monospace"; font.pixelSize: root.fs(9) }
+                    Text { text: parent.word; color: root.taskDot(parent.word); font.family: "monospace"; font.pixelSize: root.fs(9); Layout.preferredWidth: root.sz(80); horizontalAlignment: Text.AlignRight }
+                }
+            }
+            GoalSectionHead { visible: gcard.opened; text: "UPDATES" }
+            Text { visible: gcard.opened && root.goalUpdates(gcard.g).length === 0; text: "no updates yet"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+            Repeater {
+                model: gcard.opened ? root.goalUpdates(gcard.g) : []
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true; Layout.maximumWidth: root.sz(780)
+                    spacing: root.sz(10)
+                    Text { text: root.planAge(Date.parse(modelData.at)).replace(" ago", ""); color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(9); Layout.preferredWidth: root.sz(56); Layout.alignment: Qt.AlignTop }
+                    Text { Layout.fillWidth: true; text: modelData.text; color: cBone; opacity: 0.9; wrapMode: Text.Wrap; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                }
+            }
+            Row {
+                visible: gcard.opened
+                spacing: root.sz(14)
+                topPadding: root.sz(4)
+                Lnk { visible: gcard.g.state === "working"; text: "close without finishing"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "done") }
+                Lnk { visible: gcard.g.state === "done"; text: "reopen"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "working") }
+                Lnk { visible: gcard.g.state === "done"; text: gcard.g.archived ? "unarchive" : "archive"; base: cAsh; font.pixelSize: root.fs(10)
+                      onClicked: root.archiveGoal(gcard.modelData, !gcard.g.archived) }
+            }
+        }
+    }
     component GoalsView: ColumnLayout {
         spacing: root.sz(10)
         RowLayout {
@@ -5028,19 +5229,35 @@ Item {
             Lnk { visible: root.goalsArchived > 0 || root.goalsShowArchived
                   text: root.goalsShowArchived ? "← current" : "archived (" + root.goalsArchived + ")"; base: cAsh; font.pixelSize: root.fs(10)
                   onClicked: { root.goalsShowArchived = !root.goalsShowArchived; root.goalOpen = "" } }
-            Lnk { text: "refresh"; base: cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.refreshGoals) }
             Lnk { objectName: "goalsToBoard"; text: "board"; base: cAsh; font.pixelSize: root.fs(10); onClicked: { root.hideGoals(); Qt.callLater(root.showBoard) } }
-            Lnk { objectName: "goalsToList"; text: "list"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.hideGoals() }
+            Lnk { objectName: "goalsToList"; text: "sessions"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.hideGoals() }
         }
-        Text {
+        // Nothing yet: how to start, in three steps, in the middle.
+        Item {
             Layout.fillWidth: true
+            Layout.fillHeight: true
             visible: root.goalRowList.length === 0
-            wrapMode: Text.Wrap
-            text: root.goalsShowArchived ? "No archived goals." : "No goals yet. In a session, write what you want done and press AS GOAL instead of SEND, or start the message (typed or spoken) with \"Goal:\". It becomes a goal led by that session, and every task it leads to is linked to it. Agents may also propose goals for you to confirm."
-            color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+            ColumnLayout {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - root.sz(40), root.sz(560))
+                spacing: root.sz(10)
+                Text { text: root.goalsShowArchived ? "◆ no archived goals" : "◆ no goals yet"; color: cPhosphor; font.family: "monospace"; font.pixelSize: root.fs(13) }
+                Repeater {
+                    model: root.goalsShowArchived ? [] : [
+                        "1  In a session, write what you want done.",
+                        "2  Press AS GOAL instead of SEND, or start the message (typed or spoken) with \"Goal:\".",
+                        "3  Follow it here: the tasks it leads to, the updates the agents post, and what waits on you."]
+                    delegate: Text { required property var modelData; Layout.fillWidth: true; text: modelData; wrapMode: Text.Wrap
+                                     color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11) }
+                }
+                Text { visible: !root.goalsShowArchived; Layout.fillWidth: true; wrapMode: Text.Wrap
+                       text: "Agents may also propose goals; they show here for you to take on or decline."
+                       color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+            }
         }
         ScrollView {
             id: goalsScroll
+            visible: root.goalRowList.length > 0
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -5048,122 +5265,18 @@ Item {
             ColumnLayout {
                 width: goalsScroll.availableWidth
                 spacing: root.sz(8)
-                Repeater {
-                    model: root.goalRowList
-                    delegate: Rectangle {
-                        id: gcard
-                        required property var modelData
-                        readonly property var g: modelData.goal
-                        readonly property bool opened: root.goalOpen === g.id
-                        readonly property var last: (g.log && g.log.length > 0) ? g.log[g.log.length - 1] : null
-                        Layout.fillWidth: true
-                        implicitHeight: gcol.implicitHeight + root.sz(16)
-                        color: cPanel; radius: root.sz(8)
-                        border.color: modelData.waiting.length > 0 && g.state !== "done" ? cAmber : opened ? cPhosphor : cLine
-                        opacity: g.state === "done" && !opened ? 0.6 : 1
-                        ColumnLayout {
-                            id: gcol
-                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: root.sz(8) }
-                            spacing: root.sz(4)
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: root.sz(8)
-                                Text { text: "◆"; color: root.goalTint(gcard.g.state); font.pixelSize: root.fs(11) }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: gcard.g.title; color: cBone; elide: Text.ElideRight
-                                    font.family: "monospace"; font.pixelSize: root.fs(12); font.bold: true
-                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                                onClicked: root.goalOpen = gcard.opened ? "" : gcard.g.id }
-                                }
-                                Text { text: root.goalStateWord(gcard.g.state); color: root.goalTint(gcard.g.state); font.family: "monospace"; font.pixelSize: root.fs(10) }
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: "led by " + gcard.modelData.host.name + "/" + gcard.g.session + "  ·  " +
-                                      root.tasksLabel(root.goalTasks(gcard.g.id).length) + (root.goalTasks(gcard.g.id).length ? "  ·  " : "") +
-                                      "started " + root.planAge(Date.parse(gcard.g.created)) +
-                                      (gcard.modelData.waiting.length > 0 && gcard.g.state !== "done" ? "  ·  " + gcard.modelData.waiting.length + " waiting on you" : "")
-                                color: gcard.modelData.waiting.length > 0 && gcard.g.state !== "done" ? cAmber : cAsh
-                                font.family: "monospace"; font.pixelSize: root.fs(10); wrapMode: Text.Wrap
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                visible: !gcard.opened && gcard.last !== null
-                                text: gcard.last ? "“" + gcard.last.text + "” — " + gcard.last.by + ", " + root.planAge(Date.parse(gcard.last.at)) : ""
-                                color: cBone; opacity: 0.8; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
-                                font.family: "monospace"; font.pixelSize: root.fs(10)
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                visible: gcard.g.state === "proposed" && gcard.g.why !== undefined && gcard.g.why !== ""
-                                text: "why: " + (gcard.g.why || ""); color: cViolet; wrapMode: Text.Wrap
-                                font.family: "monospace"; font.pixelSize: root.fs(10)
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                visible: (gcard.g.state === "proposed-done" || gcard.g.state === "done") && (gcard.g.summary || "") !== ""
-                                text: "done: " + (gcard.g.summary || ""); color: cSky; wrapMode: Text.Wrap
-                                font.family: "monospace"; font.pixelSize: root.fs(10)
-                            }
-                            // What to do about it.
-                            Row {
-                                spacing: root.sz(12)
-                                Lnk { visible: gcard.g.state === "proposed"; text: "take it on"; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "working") }
-                                Lnk { visible: gcard.g.state === "proposed"; text: "no"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "done", "declined") }
-                                Lnk { visible: gcard.g.state === "proposed-done"; text: "close it"; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "done") }
-                                Lnk { visible: gcard.g.state === "proposed-done"; text: "not yet"; base: cAmber; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "working") }
-                                Lnk { visible: gcard.g.state === "working"; text: "close"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "done") }
-                                Lnk { visible: gcard.g.state === "done"; text: "reopen"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "working") }
-                                Lnk { visible: gcard.g.state === "done"; text: gcard.g.archived ? "unarchive" : "archive"; base: cAsh; font.pixelSize: root.fs(10)
-                                      onClicked: root.archiveGoal(gcard.modelData, !gcard.g.archived) }
-                                Lnk { text: "open " + gcard.g.session; base: cAsh; font.pixelSize: root.fs(10)
-                                      onClicked: root.openGoalSession({ host: gcard.modelData.host, session: gcard.g.session }) }
-                                Lnk { text: gcard.opened ? "less" : "more"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.goalOpen = gcard.opened ? "" : gcard.g.id }
-                            }
-                            // Waiting on the owner: each with the one thing to do.
-                            Repeater {
-                                model: gcard.g.state !== "done" ? gcard.modelData.waiting : []
-                                delegate: RowLayout {
-                                    required property var modelData
-                                    Layout.fillWidth: true
-                                    spacing: root.sz(8)
-                                    Text { text: "● " + modelData.what; color: cAmber; font.family: "monospace"; font.pixelSize: root.fs(10) }
-                                    Text { Layout.fillWidth: true; text: modelData.text; color: cBone; elide: Text.ElideRight; font.family: "monospace"; font.pixelSize: root.fs(10) }
-                                    Lnk { text: "open"; font.pixelSize: root.fs(10); onClicked: root.openGoalSession(modelData) }
-                                }
-                            }
-                            // Opened: the tree of tasks, then the status lines.
-                            Text { visible: gcard.opened; text: "TASKS"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(9); font.letterSpacing: 1.2; topPadding: root.sz(4) }
-                            Text { visible: gcard.opened && root.goalTree(gcard.g.id).length === 0; text: "none yet"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
-                            Repeater {
-                                model: gcard.opened ? root.goalTree(gcard.g.id) : []
-                                delegate: Text {
-                                    required property var modelData
-                                    readonly property var md: modelData.task.metadata || {}
-                                    Layout.fillWidth: true
-                                    leftPadding: root.sz(14) * modelData.depth
-                                    text: (modelData.depth > 0 ? "└ " : "") + modelData.host.name + "/" + (md["shrooms/session"] || "") +
-                                          "  " + root.taskStateWord(modelData.task) + "  " + (md["shrooms/title"] || "")
-                                    color: root.taskStateWord(modelData.task) === "completed" ? cAsh :
-                                           (root.taskStateWord(modelData.task) === "input-required" || root.taskStateWord(modelData.task) === "auth-required") ? cAmber : cBone
-                                    elide: Text.ElideRight; font.family: "monospace"; font.pixelSize: root.fs(10)
-                                }
-                            }
-                            Text { visible: gcard.opened; text: "STATUS"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(9); font.letterSpacing: 1.2; topPadding: root.sz(4) }
-                            Text { visible: gcard.opened && !(gcard.g.log && gcard.g.log.length); text: "no status lines yet"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
-                            Repeater {
-                                model: gcard.opened && gcard.g.log ? gcard.g.log.slice(-15).reverse() : []
-                                delegate: Text {
-                                    required property var modelData
-                                    Layout.fillWidth: true
-                                    text: root.planAge(Date.parse(modelData.at)) + "  " + modelData.by + ": " + modelData.text
-                                    color: cBone; opacity: 0.85; wrapMode: Text.Wrap; font.family: "monospace"; font.pixelSize: root.fs(10)
-                                }
-                            }
-                        }
-                    }
+                GoalSectionHead { visible: root.goalSection("asks").length > 0; text: "WAITING ON YOU" }
+                Repeater { model: root.goalSection("asks"); delegate: GoalCard {} }
+                GoalSectionHead { visible: root.goalSection("working").length > 0; text: "IN PROGRESS" }
+                Repeater { model: root.goalSection("working"); delegate: GoalCard {} }
+                RowLayout {
+                    visible: root.goalSection("done").length > 0
+                    spacing: root.sz(10)
+                    GoalSectionHead { text: "DONE · " + root.goalSection("done").length }
+                    Lnk { Layout.topMargin: root.sz(8); text: root.goalsDoneOpen ? "hide" : "show"; base: cAsh; font.pixelSize: root.fs(9)
+                          onClicked: root.goalsDoneOpen = !root.goalsDoneOpen }
                 }
+                Repeater { model: root.goalsDoneOpen || root.goalsShowArchived ? root.goalSection("done") : []; delegate: GoalCard {} }
             }
         }
     }
@@ -6400,6 +6513,7 @@ Item {
                         required property string pid
                         required property string tool
                         required property string description
+                        required property string goal
                         required property bool open
                         required property string answer
                         required property bool voice
@@ -6451,6 +6565,14 @@ Item {
                                               text: "▶ listen"; base: cSky; font.pixelSize: root.fs(9)
                                               onClicked: Qt.callLater(root.readAloud, crow.seq, crow.text) }
                                         Lnk { text: "copy"; base: cAsh; font.pixelSize: root.fs(9); onClicked: Qt.callLater(root.copyText, crow.text) }
+                                    }
+                                    // A goal's first turn: which goal, and a way to it.
+                                    Row {
+                                        visible: crow.kind === "you" && crow.goal !== ""
+                                        spacing: root.sz(8)
+                                        Text { text: "◆ GOAL"; color: cPhosphor; font.family: "monospace"; font.pixelSize: root.fs(9); font.letterSpacing: 1 }
+                                        Text { text: crow.goal || ""; color: cBone; font.family: "monospace"; font.pixelSize: root.fs(10); font.bold: true }
+                                        Lnk { text: "open in goals"; base: cAsh; font.pixelSize: root.fs(9); onClicked: Qt.callLater(root.showGoals) }
                                     }
                                     TextEdit {
                                         readonly property bool readingThis: crow.kind === "said" && root.speakingKey !== "" && root.speakingKey === root.speakKey(crow.seq)
@@ -6778,7 +6900,8 @@ Item {
                     Lnk {
                         objectName: "sendAsGoal"
                         visible: composer.text.trim() !== "" && root.agentAttached.length === 0
-                        text: "AS GOAL"; font.pixelSize: root.fs(11); base: cViolet
+                        text: "AS GOAL"; font.pixelSize: root.fs(11); base: cAmber
+                        tip: "Send as a goal: tracked in goals, with every task it leads to"
                         onClicked: if (root.sendAsGoal(composer.text)) composer.text = ""
                     }
                     Lnk {

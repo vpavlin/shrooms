@@ -39,6 +39,7 @@ type Goal struct {
 	Title   string `json:"title"`
 	State   string `json:"state"`
 	Why     string `json:"why,omitempty"`     // a proposed goal's reason
+	Brief   string `json:"brief,omitempty"`   // what the owner asked, whole: the title is short
 	Summary string `json:"summary,omitempty"` // with proposed-done and done
 	// Archived is a done goal put away by the owner: kept, not shown among
 	// the others. Goals are never deleted by the agent.
@@ -261,8 +262,12 @@ func (m *Manager) storeGoal(session, title, text, why, by string, proposed bool)
 		title = string(r[:200])
 	}
 	now := time.Now()
+	brief := strings.TrimSpace(text)
+	if r := []rune(brief); len(r) > 4000 {
+		brief = string(r[:4000]) + "…"
+	}
 	g := &Goal{ID: m.globalID(newGoalID(session)), Session: session, Title: title, State: GoalWorking,
-		Why: strings.TrimSpace(why), By: by, Created: now, Updated: now}
+		Why: strings.TrimSpace(why), Brief: brief, By: by, Created: now, Updated: now}
 	if proposed {
 		g.State = GoalProposed
 	}
@@ -351,15 +356,21 @@ func goalPrefix(text string) (string, bool) {
 func titleFrom(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	line = strings.TrimSpace(line)
-	if len([]rune(line)) <= 80 {
-		return line
-	}
 	for i, r := range line {
 		if (r == '.' || r == '?' || r == '!') && i+1 < len(line) && line[i+1] == ' ' && i >= 10 {
-			return line[:i+1]
+			line = line[:i+1]
+			break
 		}
 	}
-	return strings.TrimSpace(string([]rune(line)[:80])) + "…"
+	// Short enough to read at a glance in a list (ui-ux's review: 60).
+	if r := []rune(line); len(r) > 60 {
+		cut := string(r[:60])
+		if sp := strings.LastIndex(cut, " "); sp > 30 {
+			cut = cut[:sp]
+		}
+		return strings.TrimRight(cut, " ,;:") + "…"
+	}
+	return line
 }
 
 // GoalStatus adds a status line to a goal.
@@ -370,6 +381,14 @@ func (m *Manager) GoalStatus(id, by, text string) (Goal, error) {
 	}
 	if len(text) > 2000 {
 		text = text[:2000]
+	}
+	// A state word alone is not news: agents wrote "working" and
+	// "proposed-done" as status lines, and the panel showed them as updates
+	// (2026-12-17). Said what to do instead.
+	switch strings.ToLower(strings.Trim(text, " .")) {
+	case GoalWorking, GoalProposedDone, GoalDone, "proposed done", "in progress":
+		return Goal{}, errors.New("a status line says what changed, not the goal's state; to propose the goal done, " +
+			"call goal_update with state \"proposed-done\" and a summary")
 	}
 	return m.goals.change(m.goalKey(id), func(g *Goal) error {
 		if g.State == GoalProposed {

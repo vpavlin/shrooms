@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -245,7 +246,8 @@ func TestAGoalsTitleIsShort(t *testing.T) {
 	for in, want := range map[string]string{
 		"Move every repo to Storage 0.4\nand say which broke.":                                                                   "Move every repo to Storage 0.4",
 		"Inventory the helper's notes. Ask the session goaldemo-helper with ask_agent what files it has and what each is about.": "Inventory the helper's notes.",
-		strings.Repeat("word ", 40): strings.TrimSpace(strings.Repeat("word ", 16)) + "…",
+		strings.Repeat("word ", 40): strings.TrimSpace(strings.Repeat("word ", 12)) + "…",
+		"Ask other agents to assess their skills based on what they recently worked on and memories": "Ask other agents to assess their skills based on what they…",
 	} {
 		if got := titleFrom(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
@@ -426,5 +428,17 @@ func TestGoalsAreArchivedNotDeleted(t *testing.T) {
 	})
 	if _, ok := r.m.goals.get(g["id"].(string)); !ok {
 		t.Error("a year-old done goal was dropped")
+	}
+}
+
+// A state word alone is refused as a status line, saying how to set the state.
+func TestAStateWordIsNotAStatus(t *testing.T) {
+	r := newA2A(t)
+	_, g := post(t, r.local.URL+"/v1/goals", "", map[string]string{"session": "proj", "title": "x"})
+	path := r.local.URL + "/v1/goals/" + url.PathEscape(g["id"].(string)) + "/status"
+	for _, w := range []string{"working", "proposed-done", "Done."} {
+		if code, out := post(t, path, "proj", map[string]string{"status": w}); code != http.StatusConflict || !strings.Contains(fmt.Sprint(out["error"]), "proposed-done") {
+			t.Errorf("%q: %d %v", w, code, out)
+		}
 	}
 }
