@@ -1,0 +1,235 @@
+package agent
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+// post sends body to url, as session (the X-Shrooms-From-Session an agent's
+// process sends) or, with session "", as a person in an app.
+func post(t *testing.T, url, session string, body any) (int, map[string]any) {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest(http.MethodPost, url, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	if session != "" {
+		req.Header.Set(FromSessionHeader, session)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func getJSON(t *testing.T, url string, v any) {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A goal given by the owner starts its lead's turn, says it is a goal, and
+// the session's turns from then on run under it: the first, and the owner's
+// messages after it, until the goal is closed (ADR-096).
+func TestAGoalRunsItsLeadsTurns(t *testing.T) {
+	r := newA2A(t)
+	s, _ := r.m.Get("proj")
+	code, g := post(t, r.local.URL+"/v1/goals", "", map[string]string{
+		"session": "proj", "text": "Move every repo to Storage 0.4\nand say which ones broke."})
+	if code != http.StatusCreated || g["title"] != "Move every repo to Storage 0.4" || g["state"] != GoalWorking {
+		t.Fatalf("made: %d %v", code, g)
+	}
+	id := g["id"].(string)
+	path := r.local.URL + "/v1/goals/" + url.PathEscape(id)
+	turn := waitFor(t, s, 0, func(e Event) bool { return e.Kind == "message" })
+	var d struct{ Text, Goal string }
+	json.Unmarshal(turn.Data, &d)
+	if !strings.HasPrefix(d.Text, "[shrooms goal "+id) || !strings.Contains(d.Text, "goal_update") || d.Goal != id {
+		t.Fatalf("the first turn: %s", turn.Data)
+	}
+	var ctx TurnContext
+	getJSON(t, r.local.URL+"/v1/sessions/proj/context", &ctx)
+	if ctx.Goal != id || ctx.Parent != id {
+		t.Fatalf("context: %+v", ctx)
+	}
+
+	waitTurn(t, s, 0)
+	if err := s.Send("and the SDK too", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if c := s.Context(); c.Goal != id {
+		t.Errorf("the owner talking on left the goal: %+v", c)
+	}
+
+	if code, _ := post(t, path+"/state", "", map[string]string{"state": GoalDone, "summary": "all moved"}); code != http.StatusOK {
+		t.Fatalf("closing: %d", code)
+	}
+	waitTurn(t, s, 0)
+	s.Send("something else now", "laptop")
+	if c := s.Context(); c.Goal != "" {
+		t.Errorf("a closed goal still leads: %+v", c)
+	}
+}
+
+// A task asked under a goal keeps it, and its turn runs under it with the
+// task as the parent: what that session asks next is linked on.
+func TestATaskCarriesItsGoalOn(t *testing.T) {
+	r := newA2A(t)
+	s, _ := r.m.Get("proj")
+	p := send("m-g", "From pi5/jimmy. Check the SDK pin.", false)
+	md := p["message"].(map[string]any)["metadata"].(map[string]any)
+	md["shrooms/goal"] = "laptop/shrooms:g1"
+	md["shrooms/parent"] = "laptop/shrooms:g1"
+	got := call(t, r.remote.URL+"/a2a/proj", "SendMessage", p)
+	if got.Error != nil || got.Result.Task.Metadata["shrooms/goal"] != "laptop/shrooms:g1" ||
+		got.Result.Task.Metadata["shrooms/parent"] != "laptop/shrooms:g1" {
+		t.Fatalf("sent: %+v %+v", got.Result.Task.Metadata, got.Error)
+	}
+	turn := waitFor(t, s, 0, func(e Event) bool { return e.Kind == "message" })
+	if !strings.Contains(string(turn.Data), "Part of the owner's goal laptop/shrooms:g1") {
+		t.Errorf("the task's turn does not say it is part of a goal: %s", turn.Data)
+	}
+	if c := s.Context(); c.Goal != "laptop/shrooms:g1" || c.Parent != r.m.globalID("proj:m-g") {
+		t.Errorf("context: %+v", c)
+	}
+
+	var list struct{ Tasks []a2aTask }
+	getJSON(t, r.local.URL+"/v1/tasks?goal=laptop/shrooms:g1", &list)
+	if len(list.Tasks) != 1 {
+		t.Errorf("under the goal: %d tasks", len(list.Tasks))
+	}
+	getJSON(t, r.local.URL+"/v1/tasks?goal=laptop/shrooms:other", &list)
+	if len(list.Tasks) != 0 {
+		t.Errorf("under another goal: %d tasks", len(list.Tasks))
+	}
+
+	// Junk in the fields is not kept.
+	p = send("m-h", "another", false)
+	md = p["message"].(map[string]any)["metadata"].(map[string]any)
+	md["shrooms/goal"] = "not a goal id"
+	got = call(t, r.remote.URL+"/a2a/proj", "SendMessage", p)
+	if _, has := got.Result.Task.Metadata["shrooms/goal"]; has {
+		t.Errorf("a malformed goal was kept: %v", got.Result.Task.Metadata)
+	}
+}
+
+// Agents report and propose; the owner confirms, closes and reopens.
+func TestWhoMayMoveAGoal(t *testing.T) {
+	r := newA2A(t)
+	r.m.Create("other", t.TempDir())
+	_, g := post(t, r.local.URL+"/v1/goals", "", map[string]string{"session": "proj", "title": "GameKit multiplayer"})
+	id := g["id"].(string)
+	esc := url.PathEscape(id)
+
+	if code, out := post(t, r.remote.URL+"/v1/goals/"+esc+"/status", "gaming", map[string]string{"status": "two games tested, one desyncs"}); code != http.StatusOK {
+		t.Fatalf("status from a session: %d %v", code, out)
+	}
+	var got Goal
+	getJSON(t, r.local.URL+"/v1/goals/"+esc, &got)
+	if len(got.Log) != 1 || got.Log[0].By != "pi5/gaming" || got.Log[0].Text != "two games tested, one desyncs" {
+		t.Fatalf("log: %+v", got.Log)
+	}
+
+	if code, _ := post(t, r.remote.URL+"/v1/goals/"+esc+"/state", "gaming", map[string]string{"state": GoalDone}); code != http.StatusForbidden {
+		t.Errorf("an agent closed a goal: %d", code)
+	}
+	if code, _ := post(t, r.local.URL+"/v1/goals/"+esc+"/state", "proj", map[string]string{"state": GoalProposedDone}); code != http.StatusConflict {
+		t.Errorf("proposed done without a summary: %d", code)
+	}
+	if code, _ := post(t, r.local.URL+"/v1/goals/"+esc+"/state", "proj", map[string]string{"state": GoalProposedDone, "summary": "both games sync"}); code != http.StatusOK {
+		t.Errorf("proposing done: %d", code)
+	}
+	if code, _ := post(t, r.local.URL+"/v1/goals/"+esc+"/state", "", map[string]string{"state": GoalWorking}); code != http.StatusOK {
+		t.Errorf("the owner reopening: %d", code)
+	}
+
+	// Proposing: for its own session only, and nothing runs until confirmed.
+	if code, _ := post(t, r.local.URL+"/v1/goals", "proj", map[string]any{"session": "other", "title": "x", "proposed": true}); code != http.StatusForbidden {
+		t.Errorf("proposed for another session: %d", code)
+	}
+	if code, _ := post(t, r.local.URL+"/v1/goals", "proj", map[string]any{"session": "proj", "title": "x"}); code != http.StatusForbidden {
+		t.Errorf("an agent gave itself a goal: %d", code)
+	}
+	code, p := post(t, r.local.URL+"/v1/goals", "other", map[string]any{"session": "other", "title": "Docs for the clip plane", "why": "three agents touch it", "proposed": true})
+	if code != http.StatusCreated || p["state"] != GoalProposed {
+		t.Fatalf("proposing: %d %v", code, p)
+	}
+	o, _ := r.m.Get("other")
+	if c := o.Context(); c.Goal != "" {
+		t.Errorf("a proposed goal already leads: %+v", c)
+	}
+	if code, _ := post(t, r.local.URL+"/v1/goals/"+url.PathEscape(p["id"].(string))+"/status", "other", map[string]string{"status": "x"}); code != http.StatusConflict {
+		t.Errorf("status on a goal not yet taken on: %d", code)
+	}
+	if code, _ := post(t, r.local.URL+"/v1/goals/"+url.PathEscape(p["id"].(string))+"/state", "", map[string]string{"state": GoalWorking}); code != http.StatusOK {
+		t.Fatalf("confirming: %d", code)
+	}
+	o.mu.Lock()
+	lead := o.lead
+	o.mu.Unlock()
+	if lead != p["id"] {
+		t.Errorf("confirmed, but the session does not lead it: %q", lead)
+	}
+}
+
+// Goals survive a restart, and their leads lead them again.
+func TestGoalsSurviveARestart(t *testing.T) {
+	dir := t.TempDir()
+	m := newTestManager(t, dir)
+	m.Create("proj", t.TempDir())
+	s, _ := m.Get("proj")
+	g, err := m.NewGoal(s, "Storage 0.4 everywhere", "", "", "owner", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2 := newTestManager(t, dir)
+	if got, ok := m2.goals.get(g.ID); !ok || got.Title != "Storage 0.4 everywhere" {
+		t.Fatalf("after a restart: %+v %v", got, ok)
+	}
+	s2, _ := m2.Get("proj")
+	s2.mu.Lock()
+	lead := s2.lead
+	s2.mu.Unlock()
+	if lead != g.ID {
+		t.Errorf("lead after a restart: %q", lead)
+	}
+}
+
+// A cage's asks carry its turn's goal as its own agent knows it, whatever
+// the cage wrote.
+func TestACagesAsksCarryItsGoal(t *testing.T) {
+	body := []byte(`{"params":{"message":{"metadata":{"shrooms/goal":"evil/x:g1","shrooms/from":"me"}}}}`)
+	out, err := nameAsker(body, "laptop/fileverse", TurnContext{Goal: "laptop/shrooms:g2", Parent: "pi5/jimmy:m1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req struct {
+		Params struct {
+			Message struct{ Metadata map[string]any }
+		}
+	}
+	json.Unmarshal(out, &req)
+	md := req.Params.Message.Metadata
+	if md["shrooms/goal"] != "laptop/shrooms:g2" || md["shrooms/parent"] != "pi5/jimmy:m1" || md["shrooms/from"] != "laptop/fileverse" {
+		t.Errorf("metadata: %v", md)
+	}
+	out, _ = nameAsker(body, "laptop/fileverse", TurnContext{})
+	req.Params.Message.Metadata = nil
+	json.Unmarshal(out, &req)
+	if _, has := req.Params.Message.Metadata["shrooms/goal"]; has {
+		t.Errorf("a cage named its own goal: %v", req.Params.Message.Metadata)
+	}
+}

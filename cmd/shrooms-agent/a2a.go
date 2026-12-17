@@ -321,6 +321,17 @@ func (c a2aClient) message(to, taskID, text, title string, wait, fresh bool) (cl
 	if title != "" {
 		meta["shrooms/title"] = title
 	}
+	// The goal this turn works under, and where the ask comes from
+	// (ADR-096), as this session's agent knows them. In a cage its proxy
+	// writes them instead.
+	if ctx := c.turnContext(); ctx.Goal != "" || ctx.Parent != "" {
+		if ctx.Goal != "" {
+			meta["shrooms/goal"] = ctx.Goal
+		}
+		if ctx.Parent != "" {
+			meta["shrooms/parent"] = ctx.Parent
+		}
+	}
 	// A new task on a fresh conversation (ADR-072): honoured only where
 	// the receiver's owner allows it, refused with why elsewhere.
 	if fresh && taskID == "" {
@@ -661,4 +672,139 @@ func (c a2aClient) schedule(a mcpArgs) (string, error) {
 	var d struct{ ID string }
 	json.Unmarshal(b, &d)
 	return "set: " + d.ID + "; your owner is told", nil
+}
+
+// turnContext is what this session's current turn runs under, from its own
+// agent (ADR-096); nothing in a cage, whose proxy fills it in, or when the
+// agent does not say.
+func (c a2aClient) turnContext() agent.TurnContext {
+	me := os.Getenv("SHROOMS_AGENT_SESSION")
+	if me == "" || os.Getenv("SHROOMS_AGENT_PROXY") != "" {
+		return agent.TurnContext{}
+	}
+	ms, err := c.peers()
+	if err != nil || len(ms) == 0 {
+		return agent.TurnContext{}
+	}
+	resp, err := c.http(5 * time.Second).Get(c.base(ms[0].Addr) + "/v1/sessions/" + url.PathEscape(me) + "/context")
+	if err != nil {
+		return agent.TurnContext{}
+	}
+	defer resp.Body.Close()
+	var ctx agent.TurnContext
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&ctx) != nil {
+		return agent.TurnContext{}
+	}
+	return ctx
+}
+
+// goalPost posts body to path on the machine that keeps goal id
+// (MACHINE/SESSION:gID), as this session.
+func (c a2aClient) goalPost(id, path string, body any) ([]byte, error) {
+	name, local, ok := strings.Cut(id, "/")
+	if !ok {
+		return nil, fmt.Errorf("%q: a goal is MACHINE/SESSION:ID", id)
+	}
+	addr, err := c.resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest(http.MethodPost, c.base(addr)+"/v1/goals/"+url.PathEscape(local)+path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	if me := os.Getenv("SHROOMS_AGENT_SESSION"); me != "" {
+		req.Header.Set(agent.FromSessionHeader, me)
+	}
+	resp, err := c.http(30 * time.Second).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("%s: %.300s", resp.Status, out)
+	}
+	return out, nil
+}
+
+// goalUpdate adds a status line to the goal this turn runs under, or, with
+// state proposed-done, proposes it done.
+func (c a2aClient) goalUpdate(status, state, summary string) (string, error) {
+	post := func(op string, body map[string]string) error {
+		if os.Getenv("SHROOMS_AGENT_PROXY") != "" {
+			// In a cage its proxy knows the turn's goal and where it is kept.
+			_, err := c.cagePost("/goal/"+op, body)
+			return err
+		}
+		goal := c.turnContext().Goal
+		if goal == "" {
+			return errors.New("this turn runs under no goal: there is nothing to update (goals are the owner's requests, ADR-096)")
+		}
+		_, err := c.goalPost(goal, "/"+op, body)
+		return err
+	}
+	if strings.TrimSpace(status) != "" {
+		if err := post("status", map[string]string{"status": status}); err != nil {
+			return "", err
+		}
+	}
+	if state != "" {
+		if err := post("state", map[string]string{"state": state, "summary": summary}); err != nil {
+			return "", err
+		}
+		return "proposed done; the owner closes it or says what is missing", nil
+	}
+	return "status added to the goal", nil
+}
+
+// cagePost posts to the cage's own proxy.
+func (c a2aClient) cagePost(path string, body any) ([]byte, error) {
+	b, _ := json.Marshal(body)
+	resp, err := c.http(30*time.Second).Post("http://cage"+path, "application/json", bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("%s: %.300s", resp.Status, out)
+	}
+	return out, nil
+}
+
+// goalPropose proposes a goal led by this session, for the owner to confirm.
+func (c a2aClient) goalPropose(title, why string) (string, error) {
+	me := os.Getenv("SHROOMS_AGENT_SESSION")
+	if me == "" || strings.TrimSpace(title) == "" {
+		return "", errors.New("goal_propose needs a title, from an agent's session")
+	}
+	var out []byte
+	var err error
+	if os.Getenv("SHROOMS_AGENT_PROXY") != "" {
+		out, err = c.cagePost("/goal/propose", map[string]any{"title": title, "why": why})
+	} else {
+		ms, perr := c.peers()
+		if perr != nil || len(ms) == 0 {
+			return "", fmt.Errorf("this machine's agent: %v", perr)
+		}
+		b, _ := json.Marshal(map[string]any{"session": me, "title": title, "why": why, "proposed": true})
+		req, _ := http.NewRequest(http.MethodPost, c.base(ms[0].Addr)+"/v1/goals", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(agent.FromSessionHeader, me)
+		resp, derr := c.http(30 * time.Second).Do(req)
+		if derr != nil {
+			return "", derr
+		}
+		defer resp.Body.Close()
+		out, _ = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode/100 != 2 {
+			err = fmt.Errorf("%s: %.300s", resp.Status, out)
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	var g agent.Goal
+	json.Unmarshal(out, &g)
+	return "proposed as goal " + g.ID + "; the owner confirms it or not", nil
 }

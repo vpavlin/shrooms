@@ -118,6 +118,28 @@ var mcpTools = []map[string]any{
 			"enabled":  map[string]any{"type": "boolean"},
 		}},
 	},
+	{
+		"name": "goal_update",
+		"description": "Say how the owner's goal you are working under is going (ADR-096): one or two lines, when something " +
+			"changed — a step done, a finding, something blocked and on what. The owner reads these instead of your " +
+			"conversation. Your turn says when it runs under a goal; outside one there is nothing to update. With " +
+			"state \"proposed-done\" and a summary, as the goal's lead, you propose it finished; the owner closes it.",
+		"inputSchema": map[string]any{"type": "object", "required": []string{"status"}, "properties": map[string]any{
+			"status":  map[string]any{"type": "string", "description": "What changed, in a line or two"},
+			"state":   map[string]any{"type": "string", "enum": []string{"proposed-done"}, "description": "Only to propose the goal done"},
+			"summary": map[string]any{"type": "string", "description": "With proposed-done: what was done, for the owner to check"},
+		}},
+	},
+	{
+		"name": "goal_propose",
+		"description": "Propose that what you are working on is a goal of the owner's (ADR-096): a piece of work that grew out " +
+			"of a conversation and deserves tracking — several agents, several steps. It is shown to the owner, who " +
+			"confirms it or not; once confirmed, your session leads it and the tasks you ask carry it.",
+		"inputSchema": map[string]any{"type": "object", "required": []string{"title"}, "properties": map[string]any{
+			"title": map[string]any{"type": "string", "description": "The goal in a few words"},
+			"why":   map[string]any{"type": "string", "description": "Why it is a piece of work worth tracking"},
+		}},
+	},
 }
 
 type mcpRequest struct {
@@ -228,6 +250,9 @@ type mcpArgs struct {
 	Task    string `json:"task"`
 	State   string `json:"state"`
 	Summary string `json:"summary"`
+	// goals
+	Status string `json:"status"`
+	Why    string `json:"why"`
 	// schedule
 	Action   string `json:"action"`
 	ID       string `json:"id"`
@@ -317,6 +342,10 @@ func (c a2aClient) call(tool string, a mcpArgs) (string, error) {
 		return t.String(), nil
 	case "schedule":
 		return c.schedule(a)
+	case "goal_update":
+		return c.goalUpdate(a.Status, a.State, a.Summary)
+	case "goal_propose":
+		return c.goalPropose(a.Title, a.Why)
 	case "task_update":
 		if a.Task == "" || a.State == "" {
 			return "", fmt.Errorf("task_update needs task and state")

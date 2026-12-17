@@ -1,0 +1,478 @@
+package agent
+
+// Goals (ADR-096): a request of the owner's, kept as an object, with every
+// task it leads to linked to it. A goal lives with its lead session's agent,
+// in goals.json; tasks anywhere on the mesh carry its id (shrooms/goal) and
+// the task or goal they were asked from (shrooms/parent), set by the agents,
+// so the tree builds itself without the sessions remembering anything.
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Goal states. Waiting on the owner is not one: the apps work it out from
+// what is under the goal (permission prompts, held tasks, questions).
+const (
+	GoalProposed     = "proposed"      // an agent's suggestion, until the owner confirms it
+	GoalWorking      = "working"       //
+	GoalProposedDone = "proposed-done" // the lead says it is done; the owner decides
+	GoalDone         = "done"          //
+)
+
+// Goal is one request and its progress.
+type Goal struct {
+	ID      string     `json:"id"` // MACHINE/SESSION:gID, as task ids are named
+	Session string     `json:"session"`
+	Title   string     `json:"title"`
+	State   string     `json:"state"`
+	Why     string     `json:"why,omitempty"`     // a proposed goal's reason
+	Summary string     `json:"summary,omitempty"` // with proposed-done and done
+	By      string     `json:"by,omitempty"`      // who made it
+	Created time.Time  `json:"created"`
+	Updated time.Time  `json:"updated"`
+	Log     []GoalLine `json:"log,omitempty"`
+}
+
+// GoalLine is a status line, newest last.
+type GoalLine struct {
+	At   time.Time `json:"at"`
+	By   string    `json:"by"`
+	Text string    `json:"text"`
+}
+
+// open is a goal still being worked or waiting to be.
+func (g *Goal) open() bool { return g.State != GoalDone }
+
+// maxGoalLog bounds a goal's log: status lines, not a transcript.
+const maxGoalLog = 200
+
+type goalStore struct {
+	mu    sync.Mutex
+	path  string
+	goals map[string]*Goal
+}
+
+func openGoalStore(dir string) (*goalStore, error) {
+	st := &goalStore{path: filepath.Join(dir, "goals.json"), goals: map[string]*Goal{}}
+	b, err := os.ReadFile(st.path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		var gs []*Goal
+		if err := json.Unmarshal(b, &gs); err != nil {
+			return nil, fmt.Errorf("%s: %w", st.path, err)
+		}
+		for _, g := range gs {
+			st.goals[g.ID] = g
+		}
+	}
+	return st, nil
+}
+
+// keepDoneGoals is how long a finished goal stays readable.
+const keepDoneGoals = 30 * 24 * time.Hour
+
+// save writes the store. Called with st.mu held.
+func (st *goalStore) save() error {
+	var gs []*Goal
+	for id, g := range st.goals {
+		if !g.open() && time.Since(g.Updated) > keepDoneGoals {
+			delete(st.goals, id)
+			continue
+		}
+		gs = append(gs, g)
+	}
+	sort.Slice(gs, func(i, j int) bool { return gs[i].Created.Before(gs[j].Created) })
+	b, err := json.MarshalIndent(gs, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := st.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, st.path)
+}
+
+func (st *goalStore) get(id string) (Goal, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	g, ok := st.goals[id]
+	if !ok {
+		return Goal{}, false
+	}
+	return copyGoal(g), true
+}
+
+func copyGoal(g *Goal) Goal {
+	out := *g
+	out.Log = append([]GoalLine(nil), g.Log...)
+	return out
+}
+
+func (st *goalStore) change(id string, f func(*Goal) error) (Goal, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	g, ok := st.goals[id]
+	if !ok {
+		return Goal{}, fmt.Errorf("no goal %s", id)
+	}
+	if err := f(g); err != nil {
+		return copyGoal(g), err
+	}
+	g.Updated = time.Now()
+	return copyGoal(g), st.save()
+}
+
+// list is the goals, newest first.
+func (st *goalStore) list() []Goal {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	out := make([]Goal, 0, len(st.goals))
+	for _, g := range st.goals {
+		out = append(out, copyGoal(g))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
+	return out
+}
+
+// globalID is a local id (SESSION:ID) as the mesh names it.
+func (m *Manager) globalID(local string) string {
+	self, _, _ := strings.Cut(m.selfName(), ".")
+	if self == "" {
+		return local
+	}
+	return self + "/" + local
+}
+
+func newGoalID(session string) string {
+	b := make([]byte, 4)
+	rand.Read(b)
+	return session + ":g" + time.Now().UTC().Format("20060102T150405") + "-" + hex.EncodeToString(b)
+}
+
+// goalKey is a goal's id as goals.json keys it: the global id, whatever
+// shape the caller gave ("MACHINE/SESSION:gID" or this machine's
+// "SESSION:gID").
+func (m *Manager) goalKey(id string) string {
+	if strings.Contains(id, "/") {
+		return id
+	}
+	return m.globalID(id)
+}
+
+// NewGoal makes a goal led by s and starts it: text is its first turn, sent
+// as by. A proposed goal (an agent's) is kept and nothing is sent: the owner
+// confirms it first.
+func (m *Manager) NewGoal(s *Session, title, text, why, by string, proposed bool) (Goal, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
+	}
+	if title == "" {
+		return Goal{}, errors.New("a goal needs a title or a first message")
+	}
+	if len(title) > 200 {
+		title = title[:200]
+	}
+	now := time.Now()
+	g := &Goal{ID: m.globalID(newGoalID(s.Name())), Session: s.Name(), Title: title, State: GoalWorking,
+		Why: strings.TrimSpace(why), By: by, Created: now, Updated: now}
+	if proposed {
+		g.State = GoalProposed
+	}
+	m.goals.mu.Lock()
+	m.goals.goals[g.ID] = g
+	err := m.goals.save()
+	m.goals.mu.Unlock()
+	if err != nil {
+		return Goal{}, err
+	}
+	s.mu.Lock()
+	s.record("goal", by, map[string]string{"id": g.ID, "title": g.Title, "state": g.State})
+	s.mu.Unlock()
+	if !proposed {
+		s.leadGoal(g.ID)
+		if strings.TrimSpace(text) != "" {
+			if err := s.SendTurn(goalHeader(*g)+text, by, "", g.ID, g.ID); err != nil {
+				return copyGoal(g), err
+			}
+		}
+	}
+	return copyGoal(g), nil
+}
+
+// GoalStatus adds a status line to a goal.
+func (m *Manager) GoalStatus(id, by, text string) (Goal, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return Goal{}, errors.New("an empty status")
+	}
+	if len(text) > 2000 {
+		text = text[:2000]
+	}
+	return m.goals.change(m.goalKey(id), func(g *Goal) error {
+		if g.State == GoalProposed {
+			return errors.New("goal " + g.ID + " is only proposed: the owner has not taken it on yet")
+		}
+		g.Log = append(g.Log, GoalLine{At: time.Now(), By: by, Text: text})
+		if len(g.Log) > maxGoalLog {
+			g.Log = g.Log[len(g.Log)-maxGoalLog:]
+		}
+		return nil
+	})
+}
+
+// SetGoalState moves a goal. The owner confirms a proposed goal (working),
+// closes one (done) or reopens it (working); a session may only propose it
+// done, with a summary. owner says which is asking.
+func (m *Manager) SetGoalState(id, state, summary, by string, owner bool) (Goal, error) {
+	g, err := m.goals.change(m.goalKey(id), func(g *Goal) error {
+		switch {
+		case state == GoalProposedDone:
+			if g.State != GoalWorking {
+				return fmt.Errorf("goal %s is %s, not being worked", g.ID, g.State)
+			}
+			if strings.TrimSpace(summary) == "" {
+				return errors.New("say what was done: a summary")
+			}
+		case !owner:
+			return errors.New("only the owner confirms, closes or reopens a goal; propose it done instead (proposed-done)")
+		case state == GoalWorking, state == GoalDone:
+		default:
+			return fmt.Errorf("state %q: working, proposed-done or done", state)
+		}
+		g.State = state
+		if summary = strings.TrimSpace(summary); summary != "" {
+			g.Summary = summary
+		}
+		g.Log = append(g.Log, GoalLine{At: time.Now(), By: by, Text: "→ " + state + ifSummary(summary)})
+		return nil
+	})
+	if err != nil {
+		return g, err
+	}
+	if s, ok := m.Get(g.Session); ok {
+		switch g.State {
+		case GoalWorking:
+			s.leadGoal(g.ID)
+		case GoalDone:
+			s.leadGoal("")
+		}
+		s.mu.Lock()
+		s.record("goal", by, map[string]string{"id": g.ID, "title": g.Title, "state": g.State})
+		s.mu.Unlock()
+	}
+	return g, nil
+}
+
+// goalHeader is what a goal's first turn starts with: that it is one, and
+// what the owner expects back. Written by the agent, not a model.
+func goalHeader(g Goal) string {
+	return fmt.Sprintf("[shrooms goal %s: %s]\n[This is a goal of the owner's and you lead it. Tasks you give other agents "+
+		"while working on it are linked to it by themselves. When something changes — a step done, a finding, a blocker — "+
+		"post a line or two with the shrooms tool goal_update; the owner reads those instead of this conversation. When it "+
+		"is finished, call goal_update with state \"proposed-done\" and a summary; the owner closes it.]\n\n", g.ID, g.Title)
+}
+
+func ifSummary(s string) string {
+	if s == "" {
+		return ""
+	}
+	return ": " + s
+}
+
+// TurnContext is what a session's current turn works under: the goal, and
+// the task or goal it was asked from. Tasks the session asks carry both.
+type TurnContext struct {
+	Goal   string `json:"goal,omitempty"`
+	Parent string `json:"parent,omitempty"`
+}
+
+// leadGoal sets or clears the goal this session leads: the owner's own
+// messages to it run under it, as turns after a goal's first one do.
+func (s *Session) leadGoal(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id == "" {
+		s.lead = ""
+		if s.turn.Goal != "" && s.turn.Goal == s.turn.Parent {
+			s.turn = TurnContext{}
+		}
+		return
+	}
+	s.lead = id
+}
+
+// Context is what the session's current turn runs under.
+func (s *Session) Context() TurnContext {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.turn
+}
+
+// SendTurn is SendID for a turn that runs under a goal: the goal and the task
+// or goal it came from. Empty for neither.
+func (s *Session) SendTurn(text, by, id, goal, parent string) error {
+	s.mu.Lock()
+	s.next = &TurnContext{Goal: goal, Parent: parent}
+	s.mu.Unlock()
+	_, err := s.SendID(text, by, id)
+	return err
+}
+
+// takeTurn sets what the turn being sent runs under: what SendTurn said, else
+// the goal the session leads (the owner talking on), else nothing. Called
+// with s.mu held, as the turn is written.
+func (s *Session) takeTurn() {
+	switch {
+	case s.next != nil:
+		s.turn, s.next = *s.next, nil
+	case s.lead != "":
+		s.turn = TurnContext{Goal: s.lead, Parent: s.lead}
+	default:
+		s.turn = TurnContext{}
+	}
+}
+
+// linkFrom is a task's goal and parent from its metadata, each kept only in
+// the shape the mesh writes them: MACHINE/SESSION:ID, bounded.
+func linkFrom(md map[string]any) TurnContext {
+	ok := func(v any) string {
+		s, _ := v.(string)
+		if len(s) > 200 || !strings.Contains(s, "/") || !strings.Contains(s, ":") || strings.ContainsAny(s, " \n\t") {
+			return ""
+		}
+		return s
+	}
+	return TurnContext{Goal: ok(md["shrooms/goal"]), Parent: ok(md["shrooms/parent"])}
+}
+
+// goalsHandler: GET the goals here; POST a new one {session, title, text,
+// why, proposed}. A session's own process makes a proposed one, for its own
+// session only.
+func (h *handler) goalsHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, map[string]any{"goals": h.m.goals.list()})
+		return
+	}
+	var req struct {
+		Session, Title, Text, Why string
+		Proposed                  bool
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	s, ok := h.m.Get(req.Session)
+	if !ok {
+		fail(w, http.StatusNotFound, fmt.Errorf("no session %q", req.Session))
+		return
+	}
+	by, agentAsks := h.goalCaller(r)
+	if agentAsks {
+		// An agent proposes, and only for its own session; the owner gives.
+		_, session, _ := strings.Cut(by, "/")
+		if !req.Proposed || session != s.Name() {
+			fail(w, http.StatusForbidden, errors.New("an agent may only propose a goal, for its own session (goal_propose); the owner gives goals"))
+			return
+		}
+	}
+	g, err := h.m.NewGoal(s, req.Title, req.Text, req.Why, by, req.Proposed)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, g)
+}
+
+// goalCaller is who asks about a goal, and whether it is an agent's session
+// (which says so) rather than a person in an app.
+func (h *handler) goalCaller(r *http.Request) (string, bool) {
+	if sender, _ := h.sender(r); sender != "" {
+		return sender, true
+	}
+	by := h.caller(r)
+	if by == "" {
+		by = "owner"
+	}
+	return by, false
+}
+
+// goal: GET one goal.
+func (h *handler) goal(w http.ResponseWriter, r *http.Request) {
+	g, ok := h.m.goals.get(h.m.goalKey(r.PathValue("id")))
+	if !ok {
+		fail(w, http.StatusNotFound, fmt.Errorf("no goal %s here", r.PathValue("id")))
+		return
+	}
+	writeJSON(w, http.StatusOK, g)
+}
+
+// goalStatus: POST {status}, a line in the goal's log, from a session working
+// under it or from the owner.
+func (h *handler) goalStatus(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Status string }
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	by, _ := h.goalCaller(r)
+	g, err := h.m.GoalStatus(r.PathValue("id"), by, req.Status)
+	if err != nil {
+		fail(w, goalErrCode(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, g)
+}
+
+// goalState: POST {state, summary}: the owner confirms, closes or reopens; a
+// session proposes it done.
+func (h *handler) goalState(w http.ResponseWriter, r *http.Request) {
+	var req struct{ State, Summary string }
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	by, agentAsks := h.goalCaller(r)
+	g, err := h.m.SetGoalState(r.PathValue("id"), req.State, req.Summary, by, !agentAsks)
+	if err != nil {
+		fail(w, goalErrCode(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, g)
+}
+
+func goalErrCode(err error) int {
+	if strings.HasPrefix(err.Error(), "no goal ") {
+		return http.StatusNotFound
+	}
+	if strings.HasPrefix(err.Error(), "only the owner") {
+		return http.StatusForbidden
+	}
+	return http.StatusConflict
+}
+
+// sessionContext: GET what the session's current turn runs under, for its own
+// process to put on the tasks it asks.
+func (h *handler) sessionContext(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.session(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Context())
+}

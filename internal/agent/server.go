@@ -104,6 +104,12 @@ func Handler(log *slog.Logger, m *Manager, who Who) http.Handler {
 	// Tasks (tasks.go): the apps' list, and the worker's word on one.
 	mux.HandleFunc("GET /v1/tasks", gzipped(h.tasksList))
 	mux.HandleFunc("POST /v1/tasks/{id}", h.taskUpdate)
+	mux.HandleFunc("GET /v1/goals", h.goalsHandler)
+	mux.HandleFunc("POST /v1/goals", h.goalsHandler)
+	mux.HandleFunc("GET /v1/goals/{id}", h.goal)
+	mux.HandleFunc("POST /v1/goals/{id}/status", h.goalStatus)
+	mux.HandleFunc("POST /v1/goals/{id}/state", h.goalState)
+	mux.HandleFunc("GET /v1/sessions/{name}/context", h.sessionContext)
 	// The asker's acknowledgement, as A2A's AckTask, for apps whose way to an
 	// agent is the /v1 API (Basecamp's core forwards nothing else).
 	mux.HandleFunc("POST /v1/tasks/{id}/ack", h.taskAck)

@@ -147,6 +147,13 @@ type Session struct {
 	proc     *proc
 	lastUsed time.Time
 
+	// Goals (ADR-096): the goal this session leads, if any; what its current
+	// turn runs under, which the tasks it asks carry; and what the next turn
+	// will, set by SendTurn.
+	lead string
+	turn TurnContext
+	next *TurnContext
+
 	autoApprove bool
 	starred     bool
 	keepRunning bool
@@ -217,6 +224,7 @@ type Manager struct {
 	// tasks are the work asked of this machine's sessions (tasks.go), and
 	// nudges how often each session was reminded of them (supervise.go).
 	tasks  *taskStore
+	goals  *goalStore
 	nudges nudgeRate
 	// credits are pay-as-you-go keys' standing (credits.go).
 	credits struct {
@@ -358,6 +366,15 @@ func NewManager(ctx context.Context, log *slog.Logger, stateDir, claudeBin strin
 	}
 	if m.tasks, err = openTaskStore(stateDir); err != nil {
 		return nil, err
+	}
+	if m.goals, err = openGoalStore(stateDir); err != nil {
+		return nil, err
+	}
+	// The goals each session leads, as they were (ADR-096).
+	for _, g := range m.goals.list() {
+		if s, ok := m.sessions[g.Session]; ok && (g.State == GoalWorking || g.State == GoalProposedDone) && s.lead == "" {
+			s.lead = g.ID
+		}
 	}
 	// Cleared working directories past their keeping (ADR-072).
 	m.pruneArchive(time.Now())
@@ -1069,7 +1086,11 @@ func (s *Session) send(text, by string, extra map[string]any) error {
 	if err := s.proc.writeAll(s.proc.codec.Turn(text)); err != nil {
 		return err
 	}
+	s.takeTurn()
 	data := map[string]any{"text": text}
+	if s.turn.Goal != "" {
+		data["goal"] = s.turn.Goal
+	}
 	for k, v := range extra {
 		if v != "" && v != nil {
 			data[k] = v
