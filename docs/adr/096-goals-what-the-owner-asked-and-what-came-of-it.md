@@ -1,6 +1,6 @@
 # 096. Goals: what the owner asked, and everything that came of it
 
-**Status:** proposed 2026-12-17 by the owner ("let's try this"), after: "I
+**Status:** accepted 2026-12-17 ("This sounds reasonable... let's try"); being built. Proposed the same day, after the owner wrote: "I
 would actually be the source of some of the tasks … I paste it into one of the
 agents' windows and I have no clue what the progress is, what the state is,
 what that task fans out to."
