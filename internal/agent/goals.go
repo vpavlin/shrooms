@@ -181,13 +181,13 @@ func (m *Manager) goalKey(id string) string {
 func (m *Manager) NewGoal(s *Session, title, text, why, by string, proposed bool) (Goal, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
-		title, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
+		title = titleFrom(text)
 	}
 	if title == "" {
 		return Goal{}, errors.New("a goal needs a title or a first message")
 	}
-	if len(title) > 200 {
-		title = title[:200]
+	if r := []rune(title); len(r) > 200 {
+		title = string(r[:200])
 	}
 	now := time.Now()
 	g := &Goal{ID: m.globalID(newGoalID(s.Name())), Session: s.Name(), Title: title, State: GoalWorking,
@@ -214,6 +214,24 @@ func (m *Manager) NewGoal(s *Session, title, text, why, by string, proposed bool
 		}
 	}
 	return copyGoal(g), nil
+}
+
+// titleFrom is a goal's title from its first message: the first line, or,
+// when that is a paragraph, its first sentence. The first goal made from the
+// apps was titled with all 200 characters of a one-paragraph request
+// (2026-12-17).
+func titleFrom(text string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	line = strings.TrimSpace(line)
+	if len([]rune(line)) <= 80 {
+		return line
+	}
+	for i, r := range line {
+		if (r == '.' || r == '?' || r == '!') && i+1 < len(line) && line[i+1] == ' ' && i >= 10 {
+			return line[:i+1]
+		}
+	}
+	return strings.TrimSpace(string([]rune(line)[:80])) + "…"
 }
 
 // GoalStatus adds a status line to a goal.

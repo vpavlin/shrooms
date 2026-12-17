@@ -1,7 +1,14 @@
 # 096. Goals: what the owner asked, and everything that came of it
 
-**Status:** accepted 2026-12-17 ("This sounds reasonable... let's try"); step 1
-(the agent) built the same day, in `internal/agent/goals.go`. Proposed the same day, after the owner wrote: "I
+**Status:** accepted 2026-12-17 ("This sounds reasonable... let's try"). Built
+the same day: step 1, the agent (`internal/agent/goals.go`), and Basecamp's half
+of step 2 (Agents view 0.69.0: a Goals panel and AS GOAL). Run live in a
+Basecamp 0.4.2 of its own against bosgame-ab27's agent: a goal sent with AS
+GOAL to a pi session on the local Qwen4, which asked a second session, posted
+three status lines and proposed it done; the panel showed the task, the lines
+and "close it", and closing it reached the agent. The first title was the
+whole first line of a one-paragraph request; titles are now its first
+sentence. Android's Goals view is next. Proposed the same day, after the owner wrote: "I
 would actually be the source of some of the tasks … I paste it into one of the
 agents' windows and I have no clue what the progress is, what the state is,
 what that task fans out to."

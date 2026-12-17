@@ -236,3 +236,17 @@ func TestACagesAsksCarryItsGoal(t *testing.T) {
 		t.Errorf("a cage named its own goal: %v", req.Params.Message.Metadata)
 	}
 }
+
+// A goal's title is its first line, or that line's first sentence when the
+// owner wrote a paragraph.
+func TestAGoalsTitleIsShort(t *testing.T) {
+	for in, want := range map[string]string{
+		"Move every repo to Storage 0.4\nand say which broke.":                                                                   "Move every repo to Storage 0.4",
+		"Inventory the helper's notes. Ask the session goaldemo-helper with ask_agent what files it has and what each is about.": "Inventory the helper's notes.",
+		strings.Repeat("word ", 40): strings.TrimSpace(strings.Repeat("word ", 16)) + "…",
+	} {
+		if got := titleFrom(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
