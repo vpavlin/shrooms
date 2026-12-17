@@ -65,6 +65,9 @@ func TestAGoalRunsItsLeadsTurns(t *testing.T) {
 	if ctx.Goal != id || ctx.Parent != id {
 		t.Fatalf("context: %+v", ctx)
 	}
+	if in := s.Info(); in.Goal != id {
+		t.Errorf("the session's info does not say its goal: %q", in.Goal)
+	}
 
 	waitTurn(t, s, 0)
 	if err := s.Send("and the SDK too", "laptop"); err != nil {

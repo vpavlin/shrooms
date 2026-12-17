@@ -50,9 +50,12 @@ const (
 
 // Info is a session as the list shows it.
 type Info struct {
-	Name     string    `json:"name"`
-	Dir      string    `json:"dir"`
-	State    State     `json:"state"`
+	Name  string `json:"name"`
+	Dir   string `json:"dir"`
+	State State  `json:"state"`
+	// Goal is the owner's goal its current turn runs under, so the apps can
+	// say a permission prompt waits on the owner for that goal (ADR-096).
+	Goal     string    `json:"goal,omitempty"`
 	Pending  int       `json:"pending"`
 	Running  bool      `json:"running"`
 	LastSeq  uint64    `json:"last_seq"`
@@ -727,7 +730,7 @@ func (s *Session) Info() Info {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	in := Info{TaskRequests: asks, Name: s.Name(), Dir: s.dir, State: s.state, Pending: len(s.pending),
+	in := Info{TaskRequests: asks, Name: s.Name(), Dir: s.dir, State: s.state, Pending: len(s.pending), Goal: s.turn.Goal,
 		Running: s.proc != nil, LastSeq: s.seq, AutoApprove: s.autoApprove,
 		ContextUsed: s.ctxUsed, ContextWindow: s.ctxWindow, Preview: s.preview, Model: s.model,
 		Harness: s.harness.Name(), Caps: s.harness.Caps(), Starred: s.starred, Turns: s.turns,

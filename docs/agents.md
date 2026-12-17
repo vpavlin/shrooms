@@ -339,6 +339,7 @@ cage):
 | `turns` | how many turns have ended: what the phone notifies on, once each, and what unread counts are made from. Events are no use for that — a session waiting on background work sends heartbeats and progress between turns |
 | `auto_approve` | nothing asks, as with `--dangerously-skip-permissions` |
 | `context_used`, `context_window` | how much of the model's context the conversation fills, as of the last reply |
+| `goal` | the owner's goal its current turn runs under (ADR-096), so a permission prompt can be shown as waiting on the owner for that goal |
 | `preview` | the start of the last thing the model said |
 | `model` | the model, as its harness names it (pi: `provider/model`) |
 | `model_setting` | the model chosen for it (settings' `model`); absent for its harness's default on this machine |
