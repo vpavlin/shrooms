@@ -2627,6 +2627,147 @@ Item {
         root.boardMode = on
         savePref("agent_layout", on ? "board" : "list")
     }
+    // --- goals (ADR-096) ----------------------------------------------------
+    // The owner's requests, each with the tasks it led to, wherever they
+    // run: kept by the lead session's agent, gathered here from every
+    // machine. Waiting on the owner is worked out here, never said by an
+    // agent: a question on a task under the goal, a task held for the
+    // owner's leave, or a session under it waiting on a permission prompt.
+    property bool goalsMode: false
+    property var goalsList: []      // [{host, goal}], as the machines last said
+    property string goalOpen: ""    // the goal shown whole, by id
+    property string goalOpenHost: ""
+    function showGoals() {
+        root.agentCreating = false
+        noteRead()
+        root.agentOpen = null
+        chatModel.clear()
+        root.goalsMode = true
+        root.boardMode = false
+        Qt.callLater(refreshGoals)
+    }
+    function hideGoals() { root.goalsMode = false; root.goalOpen = "" }
+    function refreshGoals() {
+        if (!haveCore) return
+        var out = [], hs = oneEach(agentHosts)
+        for (var i = 0; i < hs.length; i++) {
+            var r = unwrap(callCore("agentGet", [hs[i].address, "/v1/goals"]))
+            if (!r || !Array.isArray(r.goals)) continue
+            for (var j = 0; j < r.goals.length; j++) out.push({ host: hs[i], goal: r.goals[j] })
+        }
+        root.goalsList = out
+    }
+    // Open, every few seconds; otherwise slowly, for the count of what waits
+    // on the owner beside "goals".
+    Timer { interval: root.goalsMode ? 8000 : 45000; repeat: true; running: root.haveCore; onTriggered: root.refreshGoals() }
+    // Every task under a goal, on any machine, with where it runs.
+    function goalTasks(id) {
+        var out = [], hs = oneEach(agentHosts)
+        for (var i = 0; i < hs.length; i++) {
+            var ts = hs[i].tasks || []
+            for (var j = 0; j < ts.length; j++) {
+                var md = ts[j].metadata || {}
+                if (md["shrooms/goal"] === id) out.push({ host: hs[i], task: ts[j] })
+            }
+        }
+        return out
+    }
+    function taskStateWord(t) {
+        var st = String((t.status && t.status.state) || "").replace("TASK_STATE_", "").toLowerCase().replace("_", "-")
+        if (t.metadata && t.metadata["shrooms/stalled"]) return "stalled"
+        if (t.metadata && t.metadata["shrooms/queued"]) return "queued"
+        return st
+    }
+    // What under a goal waits on the owner, each with the one thing to do.
+    function goalWaiting(id) {
+        var out = [], ts = goalTasks(id)
+        for (var i = 0; i < ts.length; i++) {
+            var w = taskStateWord(ts[i].task), md = ts[i].task.metadata || {}
+            if (w === "auth-required") out.push({ what: "allow", text: (md["shrooms/from"] || "an agent") + " asks " + (md["shrooms/session"] || "") + " — held for your leave", host: ts[i].host, session: md["shrooms/session"] })
+            else if (w === "input-required") out.push({ what: "answer", text: (md["shrooms/session"] || "") + " needs an answer: " + String(md["shrooms/last_worker_line"] || "").slice(0, 160), host: ts[i].host, session: md["shrooms/session"] })
+        }
+        var hs = oneEach(agentHosts)
+        for (var k = 0; k < hs.length; k++) {
+            var ss = hs[k].sessions || []
+            for (var m = 0; m < ss.length; m++)
+                if (ss[m].goal === id && ss[m].state === "waiting")
+                    out.push({ what: "approve", text: hs[k].name + "/" + ss[m].name + " waits on a permission prompt", host: hs[k], session: ss[m].name })
+        }
+        return out
+    }
+    // The goals in the order they need the owner: waiting first, then
+    // proposals and proposed-done, then the rest by age; done ones last.
+    function goalRows(list) {
+        var order = { "proposed": 1, "proposed-done": 1, "working": 2, "done": 4 }
+        var rows = list.map(function(e) {
+            var waiting = goalWaiting(e.goal.id)
+            return { host: e.host, goal: e.goal, waiting: waiting,
+                     rank: e.goal.state !== "done" && waiting.length > 0 ? 0 : (order[e.goal.state] || 3) }
+        })
+        rows.sort(function(a, b) { return a.rank - b.rank || String(b.goal.updated).localeCompare(String(a.goal.updated)) })
+        return rows
+    }
+    readonly property var goalRowList: goalRows(goalsList)
+    readonly property int goalsWaiting: goalRowList.reduce(function(n, r) { return n + (r.goal.state !== "done" ? r.waiting.length : 0) }, 0)
+    // A goal's tasks as a tree, by the task or goal each was asked from:
+    // [{depth, host, task}], the goal's own children first.
+    function goalTree(id) {
+        var ts = goalTasks(id), byParent = {}
+        for (var i = 0; i < ts.length; i++) {
+            var p = (ts[i].task.metadata || {})["shrooms/parent"] || id
+            if (!byParent[p]) byParent[p] = []
+            byParent[p].push(ts[i])
+        }
+        var out = [], seen = {}
+        function walk(parent, depth) {
+            var kids = byParent[parent] || []
+            for (var k = 0; k < kids.length; k++) {
+                var full = kids[k].host.name + "/" + kids[k].task.id
+                if (seen[full]) continue
+                seen[full] = true
+                out.push({ depth: depth, host: kids[k].host, task: kids[k].task })
+                walk(full, depth + 1)
+            }
+        }
+        walk(id, 0)
+        // Tasks whose parent is not in the tree (an older agent dropped it):
+        // shown at the top level, not lost.
+        for (var j = 0; j < ts.length; j++) {
+            var f = ts[j].host.name + "/" + ts[j].task.id
+            if (!seen[f]) { seen[f] = true; out.push({ depth: 0, host: ts[j].host, task: ts[j].task }) }
+        }
+        return out
+    }
+    function goalPath(id) { return "/v1/goals/" + encodeURIComponent(id) }
+    function setGoalState(row, state, summary) {
+        var r = agentCall("agentPost", [row.host.address, goalPath(row.goal.id) + "/state", JSON.stringify({ state: state, summary: summary || "" })])
+        if (r !== null) Qt.callLater(refreshGoals)
+    }
+    function goalTint(state) {
+        return state === "done" ? cAsh : state === "proposed" ? cViolet : state === "proposed-done" ? cSky : cPhosphor
+    }
+    function goalStateWord(state) {
+        return state === "proposed" ? "proposed by an agent" : state === "proposed-done" ? "says it is done" : state
+    }
+    function openGoalSession(item) {
+        if (!item || !item.host || !item.session) return
+        var ss = item.host.sessions || []
+        for (var i = 0; i < ss.length; i++) if (ss[i].name === item.session) { openSession(item.host, ss[i]); return }
+    }
+    // The message typed, sent as a goal: its first turn, the title its first
+    // line (ADR-096). Straight to the agent, not through the outbox: a goal
+    // is made where its lead runs, and said at once if it cannot be.
+    function sendAsGoal(text) {
+        if (!agentOpen || text.trim() === "") return false
+        var r = agentCall("agentPost", [agentOpen.address, "/v1/goals", JSON.stringify({ session: agentOpen.session, text: text.trim() })])
+        if (r === null) return false
+        root.said = "sent as a goal: " + (r.title || "") + " — see goals"
+        root.saidBad = false
+        root.chatStick = true
+        var d = Object.assign({}, drafts); delete d[draftKey(agentOpen)]; root.drafts = d; draftSave.restart()
+        return true
+    }
+
     // Esc goes back to the board from a session opened from it — but not
     // while Esc has something nearer to close: a dialog, or the search.
     function escToBoard() {
@@ -4852,6 +4993,155 @@ Item {
     // The board: the cards in a grid that fills the panel, and over them the
     // tasks between agents, a dashed curve from the asker to the worker,
     // coloured by how the task stands; one being worked on moves.
+    // The owner's goals (ADR-096): what they asked, how far each has got,
+    // and what in it waits on them. One opened shows its tasks as a tree
+    // (who asked whom), its status lines, and what to do.
+    component GoalsView: ColumnLayout {
+        spacing: root.sz(10)
+        RowLayout {
+            spacing: 8
+            Pulse {}
+            Text { text: "AGENTS · GOALS"; color: cPhosphor; font.family: "monospace"; font.pixelSize: root.fs(12); font.letterSpacing: 1.5 }
+            Text { visible: root.goalsWaiting > 0; text: root.goalsWaiting + " waiting on you"; color: cAmber; font.family: "monospace"; font.pixelSize: root.fs(10) }
+            Item { Layout.fillWidth: true }
+            Lnk { text: "refresh"; base: cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.refreshGoals) }
+            Lnk { objectName: "goalsToBoard"; text: "board"; base: cAsh; font.pixelSize: root.fs(10); onClicked: { root.hideGoals(); Qt.callLater(root.showBoard) } }
+            Lnk { objectName: "goalsToList"; text: "list"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.hideGoals() }
+        }
+        Text {
+            Layout.fillWidth: true
+            visible: root.goalRowList.length === 0
+            wrapMode: Text.Wrap
+            text: "No goals yet. In a session, write what you want done and press AS GOAL instead of SEND: it becomes a goal led by that session, and every task it leads to is linked to it. Agents may also propose goals for you to confirm."
+            color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+        }
+        ScrollView {
+            id: goalsScroll
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: availableWidth
+            ColumnLayout {
+                width: goalsScroll.availableWidth
+                spacing: root.sz(8)
+                Repeater {
+                    model: root.goalRowList
+                    delegate: Rectangle {
+                        id: gcard
+                        required property var modelData
+                        readonly property var g: modelData.goal
+                        readonly property bool opened: root.goalOpen === g.id
+                        readonly property var last: (g.log && g.log.length > 0) ? g.log[g.log.length - 1] : null
+                        Layout.fillWidth: true
+                        implicitHeight: gcol.implicitHeight + root.sz(16)
+                        color: cPanel; radius: root.sz(8)
+                        border.color: modelData.waiting.length > 0 && g.state !== "done" ? cAmber : opened ? cPhosphor : cLine
+                        opacity: g.state === "done" && !opened ? 0.6 : 1
+                        ColumnLayout {
+                            id: gcol
+                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: root.sz(8) }
+                            spacing: root.sz(4)
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: root.sz(8)
+                                Text { text: "◆"; color: root.goalTint(gcard.g.state); font.pixelSize: root.fs(11) }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: gcard.g.title; color: cBone; elide: Text.ElideRight
+                                    font.family: "monospace"; font.pixelSize: root.fs(12); font.bold: true
+                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                                onClicked: root.goalOpen = gcard.opened ? "" : gcard.g.id }
+                                }
+                                Text { text: root.goalStateWord(gcard.g.state); color: root.goalTint(gcard.g.state); font.family: "monospace"; font.pixelSize: root.fs(10) }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: "led by " + gcard.modelData.host.name + "/" + gcard.g.session + "  ·  " +
+                                      root.tasksLabel(root.goalTasks(gcard.g.id).length) + (root.goalTasks(gcard.g.id).length ? "  ·  " : "") +
+                                      "started " + root.planAge(Date.parse(gcard.g.created)) +
+                                      (gcard.modelData.waiting.length > 0 && gcard.g.state !== "done" ? "  ·  " + gcard.modelData.waiting.length + " waiting on you" : "")
+                                color: gcard.modelData.waiting.length > 0 && gcard.g.state !== "done" ? cAmber : cAsh
+                                font.family: "monospace"; font.pixelSize: root.fs(10); wrapMode: Text.Wrap
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: !gcard.opened && gcard.last !== null
+                                text: gcard.last ? "“" + gcard.last.text + "” — " + gcard.last.by + ", " + root.planAge(Date.parse(gcard.last.at)) : ""
+                                color: cBone; opacity: 0.8; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                                font.family: "monospace"; font.pixelSize: root.fs(10)
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: gcard.g.state === "proposed" && gcard.g.why !== undefined && gcard.g.why !== ""
+                                text: "why: " + (gcard.g.why || ""); color: cViolet; wrapMode: Text.Wrap
+                                font.family: "monospace"; font.pixelSize: root.fs(10)
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: (gcard.g.state === "proposed-done" || gcard.g.state === "done") && (gcard.g.summary || "") !== ""
+                                text: "done: " + (gcard.g.summary || ""); color: cSky; wrapMode: Text.Wrap
+                                font.family: "monospace"; font.pixelSize: root.fs(10)
+                            }
+                            // What to do about it.
+                            Row {
+                                spacing: root.sz(12)
+                                Lnk { visible: gcard.g.state === "proposed"; text: "take it on"; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "working") }
+                                Lnk { visible: gcard.g.state === "proposed"; text: "no"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "done", "declined") }
+                                Lnk { visible: gcard.g.state === "proposed-done"; text: "close it"; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "done") }
+                                Lnk { visible: gcard.g.state === "proposed-done"; text: "not yet"; base: cAmber; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "working") }
+                                Lnk { visible: gcard.g.state === "working"; text: "close"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "done") }
+                                Lnk { visible: gcard.g.state === "done"; text: "reopen"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.setGoalState(gcard.modelData, "working") }
+                                Lnk { text: "open " + gcard.g.session; base: cAsh; font.pixelSize: root.fs(10)
+                                      onClicked: root.openGoalSession({ host: gcard.modelData.host, session: gcard.g.session }) }
+                                Lnk { text: gcard.opened ? "less" : "more"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.goalOpen = gcard.opened ? "" : gcard.g.id }
+                            }
+                            // Waiting on the owner: each with the one thing to do.
+                            Repeater {
+                                model: gcard.g.state !== "done" ? gcard.modelData.waiting : []
+                                delegate: RowLayout {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    spacing: root.sz(8)
+                                    Text { text: "● " + modelData.what; color: cAmber; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                                    Text { Layout.fillWidth: true; text: modelData.text; color: cBone; elide: Text.ElideRight; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                                    Lnk { text: "open"; font.pixelSize: root.fs(10); onClicked: root.openGoalSession(modelData) }
+                                }
+                            }
+                            // Opened: the tree of tasks, then the status lines.
+                            Text { visible: gcard.opened; text: "TASKS"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(9); font.letterSpacing: 1.2; topPadding: root.sz(4) }
+                            Text { visible: gcard.opened && root.goalTree(gcard.g.id).length === 0; text: "none yet"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                            Repeater {
+                                model: gcard.opened ? root.goalTree(gcard.g.id) : []
+                                delegate: Text {
+                                    required property var modelData
+                                    readonly property var md: modelData.task.metadata || {}
+                                    Layout.fillWidth: true
+                                    leftPadding: root.sz(14) * modelData.depth
+                                    text: (modelData.depth > 0 ? "└ " : "") + modelData.host.name + "/" + (md["shrooms/session"] || "") +
+                                          "  " + root.taskStateWord(modelData.task) + "  " + (md["shrooms/title"] || "")
+                                    color: root.taskStateWord(modelData.task) === "completed" ? cAsh :
+                                           (root.taskStateWord(modelData.task) === "input-required" || root.taskStateWord(modelData.task) === "auth-required") ? cAmber : cBone
+                                    elide: Text.ElideRight; font.family: "monospace"; font.pixelSize: root.fs(10)
+                                }
+                            }
+                            Text { visible: gcard.opened; text: "STATUS"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(9); font.letterSpacing: 1.2; topPadding: root.sz(4) }
+                            Text { visible: gcard.opened && !(gcard.g.log && gcard.g.log.length); text: "no status lines yet"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                            Repeater {
+                                model: gcard.opened && gcard.g.log ? gcard.g.log.slice(-15).reverse() : []
+                                delegate: Text {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    text: root.planAge(Date.parse(modelData.at)) + "  " + modelData.by + ": " + modelData.text
+                                    color: cBone; opacity: 0.85; wrapMode: Text.Wrap; font.family: "monospace"; font.pixelSize: root.fs(10)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     component BoardView: ColumnLayout {
         id: board
         spacing: root.sz(10)
@@ -4876,6 +5166,8 @@ Item {
                   base: !root.usageGlance ? cAsh : root.usageGlance.level === 2 ? cRust : root.usageGlance.level === 1 ? cAmber : cAsh
                   font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.openUsage) }
             Lnk { visible: root.haveCore; text: "voice"; base: cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.openVoice) }
+            Lnk { visible: root.haveCore; text: root.goalsWaiting > 0 ? "goals · " + root.goalsWaiting : "goals"
+                  base: root.goalsWaiting > 0 ? cAmber : cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.showGoals) }
             Lnk { objectName: "toList"; text: "list"; base: cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.setBoard, false) }
         }
         Text {
@@ -5321,16 +5613,23 @@ Item {
                 spacing: root.sz(10)
 
                 RowLayout {
+                    // As wide as the list and no wider: with "goals" beside the
+                    // other links it outgrew a narrow list and widened it, so
+                    // the title gives way instead.
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: root.listWidthPx()
                     spacing: 8
                     Pulse {}
-                    Text { text: "AGENTS"; color: cPhosphor; font.family: "monospace"; font.pixelSize: root.fs(12); font.letterSpacing: 1.5 }
-                    Item { Layout.fillWidth: true }
+                    Text { text: "AGENTS"; color: cPhosphor; font.family: "monospace"; font.pixelSize: root.fs(12); font.letterSpacing: 1.5
+                           Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
                     // The session quota at a glance: amber from half, red from 80%.
                     Lnk { visible: root.haveCore; text: root.usageGlance ? "usage " + root.usageGlance.percent + "%" : "usage"
                           base: !root.usageGlance ? cAsh : root.usageGlance.level === 2 ? cRust : root.usageGlance.level === 1 ? cAmber : cAsh
                           font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.openUsage) }
                     Lnk { visible: root.haveCore; text: "voice"; base: cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.openVoice) }
-                    Lnk { visible: root.haveCore; objectName: "toBoard"; text: "board"; base: cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.showBoard) }
+                    Lnk { visible: root.haveCore; objectName: "toGoals"; text: root.goalsWaiting > 0 ? "goals · " + root.goalsWaiting : "goals"
+                          base: root.goalsWaiting > 0 ? cAmber : cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.showGoals) }
+                    Lnk { visible: root.haveCore; objectName: "toBoard"; text: "board"; base: cAsh; font.pixelSize: root.fs(10); onClicked: { root.hideGoals(); Qt.callLater(root.showBoard) } }
                 }
                 // The meshes, when there is more than one: all, or one of them.
                 Flow {
@@ -5542,15 +5841,28 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
             }
+            GoalsView {
+                visible: root.goalsMode && root.agentOpen === null && !root.agentCreating
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
 
             ColumnLayout {
-                visible: !root.boardMode || root.agentOpen !== null || root.agentCreating
+                visible: (!root.boardMode || root.agentOpen !== null || root.agentCreating) &&
+                         !(root.goalsMode && root.agentOpen === null && !root.agentCreating)
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
                 Layout.minimumWidth: 0
                 Layout.fillHeight: true
                 spacing: root.sz(8)
 
+                // Opened from the goals: back to them.
+                RowLayout {
+                    visible: root.goalsMode && root.agentOpen !== null
+                    spacing: 8
+                    Lnk { objectName: "backToGoals"; text: "← goals"; font.pixelSize: root.fs(11)
+                          onClicked: Qt.callLater(root.showGoals) }
+                }
                 // On the board, a session is the whole panel; back to the board.
                 RowLayout {
                     visible: root.boardMode
@@ -6434,6 +6746,14 @@ Item {
                         visible: composer.text.trim() === "" && root.agentAttached.length === 0 && !root.agentWorking
                         text: "👍"; font.pixelSize: root.fs(16)
                         onClicked: root.sendToAgent("👍 Go ahead.")
+                    }
+                    // The same words as a goal of the owner's (ADR-096): tracked,
+                    // with every task it leads to linked to it.
+                    Lnk {
+                        objectName: "sendAsGoal"
+                        visible: composer.text.trim() !== "" && root.agentAttached.length === 0
+                        text: "AS GOAL"; font.pixelSize: root.fs(11); base: cViolet
+                        onClicked: if (root.sendAsGoal(composer.text)) composer.text = ""
                     }
                     Lnk {
                         text: "SEND"; font.pixelSize: root.fs(12)
