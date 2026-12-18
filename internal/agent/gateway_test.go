@@ -352,3 +352,29 @@ func TestASealedCageReachesOnlyItsOwnProvider(t *testing.T) {
 		}
 	}
 }
+
+// A login about to run out that auth status leaves as it was is renewed by
+// the smallest real request (bosgame-ab27, 2026-12-18: Claude Code 2.1.348's
+// auth status renews nothing).
+func TestARunOutLoginIsRenewedByARequest(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o700)
+	cred := filepath.Join(home, ".claude", ".credentials.json")
+	os.WriteFile(cred, []byte(fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"old","refreshToken":"r","expiresAt":%d}}`, time.Now().Add(-time.Hour).UnixMilli())), 0o600)
+	fake := filepath.Join(t.TempDir(), "claude")
+	os.WriteFile(fake, []byte(fmt.Sprintf(`#!/bin/sh
+[ "$1" = "-p" ] && printf '{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"r2","expiresAt":%d}}' > %q
+exit 0
+`, time.Now().Add(8*time.Hour).UnixMilli(), cred)), 0o755)
+	m := newTestManager(t, t.TempDir())
+	m.mu.Lock()
+	if m.bins == nil {
+		m.bins = map[string]string{}
+	}
+	m.bins["claude"] = fake
+	m.mu.Unlock()
+	if tok, err := m.claudeLogin(); err != nil || tok != "renewed" {
+		t.Fatalf("%q %v", tok, err)
+	}
+}
