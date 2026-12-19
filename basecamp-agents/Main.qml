@@ -1763,6 +1763,26 @@ Item {
                !(last.data.type === "control_request")
     }
 
+    // What a message sent while the session works does (ADR-097): "steer"
+    // (in at its next step) or "queue" (after its turn); "" where the
+    // harness cannot steer. What was just chosen shows until the session
+    // list says it too.
+    property var whileWorkingChosen: ({})
+    readonly property string whileWorkingNow: {
+        if (!agentOpen || !agentInfo || !agentInfo.while_working) return ""
+        var k = agentOpen.address + "/" + agentOpen.session, c = whileWorkingChosen[k]
+        return c !== undefined && c !== agentInfo.while_working ? c : agentInfo.while_working
+    }
+    function switchWhileWorking() {
+        if (!agentOpen || whileWorkingNow === "") return
+        var to = whileWorkingNow === "steer" ? "queue" : "steer"
+        var r = agentCall("agentPost", [agentOpen.address, "/v1/sessions/" + agentOpen.session + "/settings", JSON.stringify({ while_working: to })])
+        if (r === null) return
+        var c = Object.assign({}, whileWorkingChosen); c[agentOpen.address + "/" + agentOpen.session] = to; root.whileWorkingChosen = c
+        root.said = to === "steer" ? "while it works, your messages go in at its next step" : "while it works, your messages wait for its turn to end"
+        root.saidBad = false
+    }
+
     // A message with the files sent alongside it named at the end, by their
     // path on the agent's machine — the same words the phone uses.
     function withAttachments(text, paths) {
@@ -6434,6 +6454,17 @@ Item {
                         visible: composer.text.trim() === "" && root.agentAttached.length === 0 && !root.agentWorking
                         text: "👍"; font.pixelSize: root.fs(16)
                         onClicked: root.sendToAgent("👍 Go ahead.")
+                    }
+                    // While it works, SEND steers it or queues behind its turn
+                    // (ADR-097); one click switches. Shown only where the
+                    // harness can steer.
+                    Lnk {
+                        objectName: "whileWorking"
+                        visible: root.whileWorkingNow !== ""
+                        text: root.whileWorkingNow === "steer" ? "↪ steers" : "⏸ queues"
+                        base: root.agentWorking ? (root.whileWorkingNow === "steer" ? cPhosphor : cAmber) : cAsh
+                        font.pixelSize: root.fs(10)
+                        onClicked: Qt.callLater(root.switchWhileWorking)
                     }
                     Lnk {
                         text: "SEND"; font.pixelSize: root.fs(12)

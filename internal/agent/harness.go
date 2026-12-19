@@ -89,7 +89,15 @@ type Caps struct {
 	// Takeover: the agent can list its conversations from elsewhere (a
 	// terminal) and continue one (Conversations, Adopt).
 	Takeover bool `json:"takeover"`
+	// Steer: a message sent while it works can go in at its next step
+	// rather than wait for the turn to end (ADR-097), and the owner chooses
+	// which, per session (while_working).
+	Steer bool `json:"steer,omitempty"`
 }
+
+// steerable is a codec that sends a turn written mid-turn either to steer
+// the one running or to follow it (ADR-097).
+type steerable interface{ SetSteer(on bool) }
 
 // A Codec translates between the agent and one running process: what to
 // write for each thing the agent does, and what each line the process writes
