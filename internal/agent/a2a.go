@@ -284,6 +284,12 @@ func (h *handler) view(t Task) a2aTask {
 	if t.Title != "" {
 		out.Metadata["shrooms/title"] = t.Title
 	}
+	if t.Goal != "" {
+		out.Metadata["shrooms/goal"] = t.Goal
+	}
+	if t.Parent != "" {
+		out.Metadata["shrooms/parent"] = t.Parent
+	}
 	if t.Request != "" {
 		out.History = []a2aMessage{{MessageID: t.MessageID, ContextID: ctx, TaskID: t.ID,
 			Role: "ROLE_USER", Parts: []a2aPart{{Text: t.Request}}}}
@@ -474,13 +480,13 @@ func (h *handler) a2aSend(w http.ResponseWriter, r *http.Request, req rpcRequest
 			}
 		}
 		if held {
-			t, err = h.m.SubmitHeld(s, m.MessageID, by, sender, strings.Join(text, "\n\n"), taskTitle(title), params.ReferenceTaskIDs)
+			t, err = h.m.SubmitHeld(s, m.MessageID, by, sender, strings.Join(text, "\n\n"), taskTitle(title), params.ReferenceTaskIDs, linkFrom(m.Metadata))
 			if err == nil {
 				h.log.Info("task held for the owner: a caged agent this session does not take tasks from yet",
 					"session", s.Name(), "from", sender, "task", t.ID)
 			}
 		} else {
-			t, err = h.m.Submit(s, m.MessageID, by, strings.Join(text, "\n\n"), taskTitle(title), params.ReferenceTaskIDs)
+			t, err = h.m.Submit(s, m.MessageID, by, strings.Join(text, "\n\n"), taskTitle(title), params.ReferenceTaskIDs, linkFrom(m.Metadata))
 		}
 		if err == nil {
 			t = h.m.noteAsker(t, r, m.Metadata)
@@ -759,6 +765,10 @@ func (h *handler) tasksList(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if !since.IsZero() && !t.Updated.After(since) {
+			continue
+		}
+		// goal=: the tasks under one goal (ADR-096), by the mesh's name for it.
+		if g := q.Get("goal"); g != "" && t.Goal != g {
 			continue
 		}
 		out = append(out, h.view(t))

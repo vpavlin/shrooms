@@ -212,7 +212,7 @@ Bodies are JSON; an error is `{"error": "…"}` with a 4xx or 5xx status.
 | Route | Request | Response and notes |
 |---|---|---|
 | `GET /v1/sessions/{name}/events` | `?after=N&tail=T`, or the `Last-Event-ID` header | Server-sent events: the session's events after N, then live ones as they happen. Each is `id: SEQ` and one `data:` line of the event's JSON. `Last-Event-ID`, which an SSE client sends by itself on reconnecting, wins over `after`. `tail=T` with `after=0` starts at the last T events instead of the first: both apps open a session at its last 300 and offer to load the rest; a reconnect is never trimmed. `partial` events carry no id. A comment every 20 s lets a phone on mobile data notice a dead connection; a client too slow to keep up has its stream ended and reconnects without losing anything |
-| `POST /v1/sessions/{name}/messages` | `{text, id?}` | 202: a user turn, sent as from the calling device. `id`, made on the device, makes sending again harmless: one already taken (the last thousand, remembered across restarts from the log) answers 200 `{"duplicate":true}`. While a voice note is being transcribed a message waits behind it, so turns reach the model in the order they arrived. 409 when it cannot be sent |
+| `POST /v1/sessions/{name}/messages` | `{text, id?}` | 202: a user turn, sent as from the calling device. `id`, made on the device, makes sending again harmless: one already taken (the last thousand, remembered across restarts from the log) answers 200 `{"duplicate":true}`. While a voice note is being transcribed a message waits behind it, so turns reach the model in the order they arrived. 409 when it cannot be sent. From a person, a message starting "Goal:" (any case) is a goal instead (ADR-096): 202 `{goal}`, the rest its first turn. A note about a task the session asked (`[shrooms task REF …]`, from the worker's agent, with `goal` and `parent`) runs under that task's goal, or under the goal that recorded REF when the worker's agent does not say |
 | `POST /v1/sessions/{name}/prompts/{id}` | `{allow, message?, answers?}` | 204: answer a permission prompt; 409 when the prompt is gone (its process ended). A question from the model (Claude Code's AskUserQuestion tool) arrives as a prompt for that tool, even under `--dangerously-skip-permissions`, and is answered with `allow` and `answers` (question → chosen label, labels joined by ", ", or the person's own words), which the agent puts into the tool's input; allowed without answers it is refused (409), since the model would read it as "the user did not answer". Auto-approve never answers a question. An `answer` event |
 | `POST /v1/sessions/{name}/interrupt` | | 202: stop the current turn; 409 when nothing runs. The session's open tasks get no reminders until someone writes to it again |
 | `GET /v1/sessions/{name}/history` | `?limit=N&before=T` | `{history: [{time, role, text}]}`, oldest first: what was said before this agent had the conversation, from the harness's transcript (its last 4 MB). `limit` 30 by default, at most 200; `before` an RFC 3339 time |
@@ -260,6 +260,14 @@ and docs/agents-together.md ("On the wire: A2A").
 | `POST /a2a` | JSON-RPC 2.0 | The same, the session found from the message's `metadata["shrooms/session"]`, its `taskId`, or the `id` param (`SESSION:MESSAGE-ID`) |
 | `GET /v1/tasks` | `?session=NAME&history=0&since=T&limit=N` | `{tasks: [Task]}`: the tasks on this machine as A2A shows them (below), for the apps — Basecamp's board draws a line from asker to worker from it. For pollers (ADR-069): `history=0` leaves out each task's `history` and `artifacts`; `since` (RFC 3339; 400 if not) only tasks changed after it; `limit` the newest N of those the caller may see. With `since` or `limit` the list is newest first. A task deleted since does not appear in a `since` list, so a poller still asks for the whole list now and then |
 | `POST /v1/tasks/{id}` | `{state, summary, session?}` | 200, the Task: the worker's word on a task given to its session — `state` `done`, `blocked` or `failed` (also `completed`, `input-required`). Only from this machine (403 for a caller the mesh names, or when `session` is not the task's); 404 for no such task; 409 for one already closed or another state. A `task` event. What `task_update` and `shrooms-agent a2a update` call |
+| `GET /v1/goals` | | `{goals: [Goal]}`, newest first: the owner's goals this machine keeps, each led by one of its sessions (ADR-096). A Goal is `{id, session, title, state, why?, brief?, summary?, archived?, by, created, updated, log: [{at, by, text}], tasks: [{ref, parent?, by, at}]}`; `id` is `MACHINE/SESSION:gID`, and a path takes it URL-escaped or as this machine's `SESSION:gID`. `state` is `proposed`, `working`, `proposed-done` or `done`; waiting on the owner is the apps' to work out from the tasks under it |
+| `POST /v1/goals` | `{session, title?, text?, why?, proposed?}` | 201, the Goal. From a person: a goal led by `session`, `text` sent to it as the goal's first turn and kept as `brief` (the title, unless given, its first sentence, at most 60 characters), and the session's turns after it, the owner's included, run under it. From an agent's session (`X-Shrooms-From-Session`): only `proposed`, and only for itself (`goal_propose`), 403 otherwise; nothing runs until the owner moves it to `working`. Without `text`, a goal of the work already going: the turn running now, if under no goal, is taken under it |
+| `GET /v1/goals/{id}` | | the Goal; 404 if this machine does not keep it |
+| `POST /v1/goals/{id}/status` | `{status}` | 200, the Goal: a line in its log, by the calling session (`goal_update`) or the person. 409 for a goal still only proposed |
+| `POST /v1/goals/{id}/state` | `{state, summary?}` | 200, the Goal. A person: `working` (confirms a proposed goal, or reopens one) or `done`; a session only `proposed-done`, with a summary (403 for anything else, 409 without a summary or when the goal is not being worked) |
+| `POST /v1/goals/{id}/tasks` | `{task, parent?}` | 200, the Goal: a task its asker asked under it (`MACHINE/SESSION:ID`), recorded once, so the goal lists it whatever the receiver's agent keeps. Sent by the asking session's process, or a cage's proxy |
+| `POST /v1/goals/{id}/archive` | `{archived}` | 200, the Goal: the owner puts a done goal away, or brings it back (403 from an agent's session, 409 for one not done). Reopening a goal unarchives it. Goals are never deleted |
+| `GET /v1/sessions/{name}/context` | | `{goal?, parent?}`: what the session's current turn runs under. Its own process puts them on the tasks it asks, as `shrooms/goal` and `shrooms/parent` (ADR-096); a cage's proxy does instead |
 | `POST /v1/sessions/{name}/drop` | `?name=&note=&tell=0`, the file as the body, `X-Shrooms-From-Session` | 201, `{path, size}`: a file from another agent's session, kept in its own folder (docs/agents-files.md). 403 when the session does not take files from that sender (the request is kept for the apps), 400 over the limits |
 | `GET /v1/meshes` | | `{meshes: [label]}`: this machine's meshes, by its labels, which a session may be limited to |
 | `GET /v1/sessions/{name}/drop` | | `{files: [{from, name, path, size, time}]}`: the files other agents sent the session, newest first |
@@ -299,7 +307,8 @@ asked. `contextId` is the session's conversation id. `metadata` carries the
 extension's fields: `shrooms/session`, `shrooms/from`, `shrooms/title`,
 `shrooms/caged` (asked from a cage), `shrooms/acknowledged`,
 `shrooms/nudges`, `shrooms/last_nudge`, `shrooms/stalled`, `shrooms/queued`,
-`shrooms/expired`, `shrooms/last_worker_line`.
+`shrooms/expired`, `shrooms/last_worker_line`, and, for a task under an
+owner's goal (ADR-096), `shrooms/goal` and `shrooms/parent`.
 
 The watchdog (`supervise.go`, every 30 s): a session idle with a task it has
 started is reminded after 5 minutes quiet (Claude Code, and not while its
@@ -332,6 +341,7 @@ cage):
 | `turns` | how many turns have ended: what the phone notifies on, once each, and what unread counts are made from. Events are no use for that — a session waiting on background work sends heartbeats and progress between turns |
 | `auto_approve` | nothing asks, as with `--dangerously-skip-permissions` |
 | `context_used`, `context_window` | how much of the model's context the conversation fills, as of the last reply |
+| `goal` | the owner's goal its current turn runs under (ADR-096), so a permission prompt can be shown as waiting on the owner for that goal |
 | `preview` | the start of the last thing the model said |
 | `model` | the model, as its harness names it (pi: `provider/model`) |
 | `model_setting` | the model chosen for it (settings' `model`); absent for its harness's default on this machine |
@@ -491,8 +501,15 @@ guide):
   or failed, with a summary), `send_file` (`to`, `path`, `note`: a file of
   at most 100 MB (`MaxDrop`) to a session that takes files from this one;
   [Files between agents](agents-files.md)), `publish_file` (`path`, `area`,
-  `folder`, `name`: a link on the mesh, ADR-079) and `schedule` (`action`
-  list, add, change or remove, and the routine: its own calendar, ADR-064).
+  `folder`, `name`: a link on the mesh, ADR-079), `schedule` (`action`
+  list, add, change or remove, and the routine: its own calendar, ADR-064),
+  `goal_update` (`status`, a line in the log of the goal the turn runs
+  under, or of `goal` when named; `state` `proposed-done` with a `summary`
+  to propose it finished; ADR-096) and `goal_propose` (`title`, `why`: suggests a goal for the owner
+  to confirm, led by this session). Every ask made during a turn that runs
+  under a goal carries it (`shrooms/goal`) and the task or goal it was asked
+  from (`shrooms/parent`), filled in from the session's own agent, or by a
+  cage's proxy.
   Claude Code gets it by `--mcp-config`, with `list_agents` and
   `task_status` allowed and the others asking first like any tool; pi reads
   MCP servers only from `~/.pi/agent/mcp.json`, where the agent adds a
@@ -600,7 +617,8 @@ Everything belongs to the agent's user. The state directory (`--state`,
 |---|---|
 | `sessions.json` | the sessions, sorted by name, each `{name, dir, harness?, claude_id?, auto_approve?, starred?, keep_running?, cage?, accept_caged?, accept_files_from?, accept_caged_from?, fresh_by_agents?, meshes?, model_setting?, skills?, responsibilities?}`. `harness` is left out for Claude Code, which every session was before there were others; `claude_id` is the harness's conversation id to resume by, named for Claude Code, the only harness when the file was first written; `accept_caged` is left out while it follows the default; `cage` is `{image?, container, nix?, github?, shared?, memory?, cpus?, sealed?, outbox?}`, `container` being podman's name for it — the session's name when it was caged and a few random letters, so a rename leaves it be and a later session of the same name gets its own. Written whole and renamed into place, 0600 |
 | `events/NAME.jsonl` | each session's events, one JSON object per line, as served by `…/events`; the newest 2000 are also kept in memory (the board's `tail` reads those). Moved on rename, deleted with the session |
-| `tasks.json` | the machine's A2A tasks: `{id, session, message_id, from, request, refs?, created, started?, updated, state, summary?, follow_ups?}` and the watchdog's `acked`, `acked_at`, `nudges`, `last_nudge`, `stalled`, `paused`, `expired`. Closed tasks are dropped a week after their last change |
+| `tasks.json` | the machine's A2A tasks: `{id, session, message_id, from, request, refs?, goal?, parent?, created, started?, updated, state, summary?, follow_ups?}` and the watchdog's `acked`, `acked_at`, `nudges`, `last_nudge`, `stalled`, `paused`, `expired`. Closed tasks are dropped a week after their last change |
+| `goals.json` | the goals this machine's sessions lead (ADR-096), as `GET /v1/goals` shows them. Kept for good: done ones are archived by the owner, not dropped |
 | `published/` | files sessions published when the agent has no file server (`--files-url`), served at `/files/` on its mesh addresses; `tmp/` emptied after two weeks (ADR-079) |
 | `uploads/NAME/` | files and voice notes sent to a session, as `YYYYMMDD-HHMMSS-NAME` (numbered when two come in the same second); mounted read-only into cages, all of them, since a renamed session's messages name files under its old name; removed 14 days after they arrive (`--uploads-keep`, 0 keeps them; ADR-078) |
 | `archive/SESSION/TIME/` | a caged session's working directory as it was cleared by a fresh start (ADR-072); removed after 30 days |

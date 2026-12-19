@@ -50,9 +50,12 @@ const (
 
 // Info is a session as the list shows it.
 type Info struct {
-	Name     string    `json:"name"`
-	Dir      string    `json:"dir"`
-	State    State     `json:"state"`
+	Name  string `json:"name"`
+	Dir   string `json:"dir"`
+	State State  `json:"state"`
+	// Goal is the owner's goal its current turn runs under, so the apps can
+	// say a permission prompt waits on the owner for that goal (ADR-096).
+	Goal     string    `json:"goal,omitempty"`
 	Pending  int       `json:"pending"`
 	Running  bool      `json:"running"`
 	LastSeq  uint64    `json:"last_seq"`
@@ -147,6 +150,13 @@ type Session struct {
 	proc     *proc
 	lastUsed time.Time
 
+	// Goals (ADR-096): the goal this session leads, if any; what its current
+	// turn runs under, which the tasks it asks carry; and what the next turn
+	// will, set by SendTurn.
+	lead string
+	turn TurnContext
+	next *TurnContext
+
 	autoApprove bool
 	starred     bool
 	keepRunning bool
@@ -217,6 +227,7 @@ type Manager struct {
 	// tasks are the work asked of this machine's sessions (tasks.go), and
 	// nudges how often each session was reminded of them (supervise.go).
 	tasks  *taskStore
+	goals  *goalStore
 	nudges nudgeRate
 	// credits are pay-as-you-go keys' standing (credits.go).
 	credits struct {
@@ -358,6 +369,15 @@ func NewManager(ctx context.Context, log *slog.Logger, stateDir, claudeBin strin
 	}
 	if m.tasks, err = openTaskStore(stateDir); err != nil {
 		return nil, err
+	}
+	if m.goals, err = openGoalStore(stateDir); err != nil {
+		return nil, err
+	}
+	// The goals each session leads, as they were (ADR-096).
+	for _, g := range m.goals.list() {
+		if s, ok := m.sessions[g.Session]; ok && (g.State == GoalWorking || g.State == GoalProposedDone) && s.lead == "" {
+			s.lead = g.ID
+		}
 	}
 	// Cleared working directories past their keeping (ADR-072).
 	m.pruneArchive(time.Now())
@@ -710,7 +730,7 @@ func (s *Session) Info() Info {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	in := Info{TaskRequests: asks, Name: s.Name(), Dir: s.dir, State: s.state, Pending: len(s.pending),
+	in := Info{TaskRequests: asks, Name: s.Name(), Dir: s.dir, State: s.state, Pending: len(s.pending), Goal: s.turn.Goal,
 		Running: s.proc != nil, LastSeq: s.seq, AutoApprove: s.autoApprove,
 		ContextUsed: s.ctxUsed, ContextWindow: s.ctxWindow, Preview: s.preview, Model: s.model,
 		Harness: s.harness.Name(), Caps: s.harness.Caps(), Starred: s.starred, Turns: s.turns,
@@ -1032,6 +1052,7 @@ func (s *Session) SendID(text, by, id string) (duplicate bool, err error) {
 // message that came after one.
 type queuedTurn struct {
 	id, by, text string
+	goal         string // a voice note that said "Goal …": the goal made of it (ADR-096)
 	voice        string // the recording, for a voice note
 	ready        bool   // text is what to send
 	failed       error  // the voice note could not be transcribed
@@ -1045,6 +1066,9 @@ func (s *Session) drain() {
 		s.queued = s.queued[1:]
 		err := t.failed
 		if err == nil {
+			if t.goal != "" {
+				s.next = &TurnContext{Goal: t.goal, Parent: t.goal}
+			}
 			err = s.send(t.text, t.by, map[string]any{"id": t.id, "voice": t.voice})
 		}
 		switch {
@@ -1069,7 +1093,11 @@ func (s *Session) send(text, by string, extra map[string]any) error {
 	if err := s.proc.writeAll(s.proc.codec.Turn(text)); err != nil {
 		return err
 	}
+	s.takeTurn()
 	data := map[string]any{"text": text}
+	if s.turn.Goal != "" {
+		data["goal"] = s.turn.Goal
+	}
 	for k, v := range extra {
 		if v != "" && v != nil {
 			data[k] = v
@@ -1143,8 +1171,20 @@ func (s *Session) transcribe(path, by, id string, stt *Transcriber) {
 		if err == nil && strings.TrimSpace(text) == "" {
 			err = errors.New("nothing was heard in it")
 		}
+		// "Goal, …" said first makes it a goal, as "Goal: …" typed does
+		// (ADR-096): its first turn is the rest of what was said.
+		var g *Goal
+		if rest, ok := spokenGoal(text); err == nil && ok && s.m.goals != nil {
+			if made, gerr := s.m.storeGoal(s.Name(), "", rest, "", by, false); gerr == nil {
+				g, text = made, goalHeader(*made)+rest
+			}
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if g != nil {
+			s.record("goal", by, map[string]string{"id": g.ID, "title": g.Title, "state": g.State})
+			s.lead, t.goal = g.ID, g.ID
+		}
 		if err != nil {
 			t.failed = err
 		} else {
