@@ -1172,6 +1172,9 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
     val events = remember(o) { mutableStateListOf<AgentEvent>() }
     var earlier by remember(o) { mutableStateOf<List<Earlier>>(emptyList()) }
     var info by remember(o) { mutableStateOf<AgentSession?>(null) }
+    // What a message sent while it works does (ADR-097): set in the session's
+    // links, shown on the send button. Only where the harness can steer.
+    var whileWorking by remember(o, info?.whileWorking) { mutableStateOf(info?.whileWorking.orEmpty()) }
     var streaming by remember(o) { mutableStateOf("") }
     var connError by remember { mutableStateOf("") }
     // When what is shown is the copy kept on the phone (History), the time it
@@ -1903,6 +1906,18 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
                 Link(if (hasRoles) "SKILLS" else "skills", if (hasRoles) Palette.Sky else Palette.Ash) {
                     rolesDraft = skillsText(info?.skills.orEmpty()) to info?.responsibilities.orEmpty().joinToString("\n")
                 }
+                if (whileWorking.isNotEmpty()) {
+                    Link(if (whileWorking == "steer") "steers while working" else "QUEUES while working",
+                        if (whileWorking == "steer") Palette.Ash else Palette.Amber) {
+                        val to = if (whileWorking == "steer") "queue" else "steer"
+                        val was = whileWorking
+                        whileWorking = to
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { client.setWhileWorking(o.session, to) } }
+                                .onFailure { whileWorking = was; actionError = it.message ?: "could not change it" }
+                        }
+                    }
+                }
                 Link("new conversation", Palette.Ash) { askFresh = true }
                 Link("restart", Palette.Ash) { askRestart = true }
                 Link("delete", Palette.Ash) { askDelete = true }
@@ -2118,26 +2133,6 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
                 )
             }
             Spacer(Modifier.width(8.dp))
-            // While it works, the button steers it (in at its next step) or
-            // queues behind its turn (ADR-097); a tap on the word switches.
-            // Only where the harness can steer.
-            var whileWorking by remember(info?.whileWorking) { mutableStateOf(info?.whileWorking.orEmpty()) }
-            if (whileWorking.isNotEmpty()) {
-                Text(if (whileWorking == "steer") "↪\nsteers" else "⏸\nqueues",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (!working) Palette.Ash else if (whileWorking == "steer") Palette.Phosphor else Palette.Amber,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.clickable {
-                        val to = if (whileWorking == "steer") "queue" else "steer"
-                        val was = whileWorking
-                        whileWorking = to
-                        scope.launch {
-                            withContext(Dispatchers.IO) { runCatching { client.setWhileWorking(o.session, to) } }
-                                .onFailure { whileWorking = was; actionError = it.message ?: "could not change it" }
-                        }
-                    }.padding(horizontal = 6.dp))
-                Spacer(Modifier.width(4.dp))
-            }
             val canSend = (input.isNotBlank() || attached.isNotEmpty()) && uploading.isEmpty()
             // With nothing written and the agent done, the button says yes:
             // a turn so often ends in "shall I go ahead?" that typing "go"
@@ -2157,7 +2152,16 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
                             created = System.currentTimeMillis(), attachments = files))
                     },
                 contentAlignment = Alignment.Center,
-            ) { Text(if (canNod) "👍" else "↑", color = Palette.Void, style = MaterialTheme.typography.titleMedium) }
+            ) {
+                // While it works, what a send will do: steer (↪) or queue (⏸).
+                val glyph = when {
+                    canNod -> "👍"
+                    working && whileWorking == "steer" -> "↪"
+                    working && whileWorking == "queue" -> "⏸"
+                    else -> "↑"
+                }
+                Text(glyph, color = Palette.Void, style = MaterialTheme.typography.titleMedium)
+            }
         }
     }
 }

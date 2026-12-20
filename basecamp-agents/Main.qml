@@ -5823,6 +5823,12 @@ Item {
                         Lnk { readonly property bool set: !!(root.agentInfo && ((root.agentInfo.skills || []).length || (root.agentInfo.responsibilities || []).length))
                               objectName: "rolesLink"; text: set ? "SKILLS" : "skills"; base: set ? cSky : cAsh
                               onClicked: Qt.callLater(root.askRoles) }
+                        // What a message sent while it works does (ADR-097): here
+                        // with the session's settings, shown on SEND while it works.
+                        Lnk { objectName: "whileWorking"; visible: root.whileWorkingNow !== ""
+                              text: root.whileWorkingNow === "steer" ? "steers while working" : "QUEUES while working"
+                              base: root.whileWorkingNow === "steer" ? cAsh : cAmber
+                              onClicked: Qt.callLater(root.switchWhileWorking) }
                         Lnk { objectName: "newConversationLink"; text: "new conversation"; base: cAsh; onClicked: root.askFresh() }
                         Lnk { text: "restart"; base: cAsh; onClicked: root.askRestart() }
                         Lnk { text: "delete"; base: cAsh; onClicked: root.askDelete() }
@@ -6455,19 +6461,11 @@ Item {
                         text: "👍"; font.pixelSize: root.fs(16)
                         onClicked: root.sendToAgent("👍 Go ahead.")
                     }
-                    // While it works, SEND steers it or queues behind its turn
-                    // (ADR-097); one click switches. Shown only where the
-                    // harness can steer.
                     Lnk {
-                        objectName: "whileWorking"
-                        visible: root.whileWorkingNow !== ""
-                        text: root.whileWorkingNow === "steer" ? "↪ steers" : "⏸ queues"
-                        base: root.agentWorking ? (root.whileWorkingNow === "steer" ? cPhosphor : cAmber) : cAsh
-                        font.pixelSize: root.fs(10)
-                        onClicked: Qt.callLater(root.switchWhileWorking)
-                    }
-                    Lnk {
-                        text: "SEND"; font.pixelSize: root.fs(12)
+                        // While it works, what a send does: steer (↪) or queue (⏸).
+                        text: root.agentWorking && root.whileWorkingNow === "steer" ? "SEND ↪"
+                            : root.agentWorking && root.whileWorkingNow === "queue" ? "SEND ⏸" : "SEND"
+                        font.pixelSize: root.fs(12)
                         base: (composer.text.trim() !== "" || root.agentAttached.length > 0) ? cPhosphor : cAsh
                         onClicked: if (root.sendToAgent(composer.text)) composer.text = ""
                     }
