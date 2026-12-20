@@ -1763,6 +1763,26 @@ Item {
                !(last.data.type === "control_request")
     }
 
+    // What a message sent while the session works does (ADR-097): "steer"
+    // (in at its next step) or "queue" (after its turn); "" where the
+    // harness cannot steer. What was just chosen shows until the session
+    // list says it too.
+    property var whileWorkingChosen: ({})
+    readonly property string whileWorkingNow: {
+        if (!agentOpen || !agentInfo || !agentInfo.while_working) return ""
+        var k = agentOpen.address + "/" + agentOpen.session, c = whileWorkingChosen[k]
+        return c !== undefined && c !== agentInfo.while_working ? c : agentInfo.while_working
+    }
+    function switchWhileWorking() {
+        if (!agentOpen || whileWorkingNow === "") return
+        var to = whileWorkingNow === "steer" ? "queue" : "steer"
+        var r = agentCall("agentPost", [agentOpen.address, "/v1/sessions/" + agentOpen.session + "/settings", JSON.stringify({ while_working: to })])
+        if (r === null) return
+        var c = Object.assign({}, whileWorkingChosen); c[agentOpen.address + "/" + agentOpen.session] = to; root.whileWorkingChosen = c
+        root.said = to === "steer" ? "while it works, your messages go in at its next step" : "while it works, your messages wait for its turn to end"
+        root.saidBad = false
+    }
+
     // A message with the files sent alongside it named at the end, by their
     // path on the agent's machine — the same words the phone uses.
     function withAttachments(text, paths) {
@@ -5803,6 +5823,12 @@ Item {
                         Lnk { readonly property bool set: !!(root.agentInfo && ((root.agentInfo.skills || []).length || (root.agentInfo.responsibilities || []).length))
                               objectName: "rolesLink"; text: set ? "SKILLS" : "skills"; base: set ? cSky : cAsh
                               onClicked: Qt.callLater(root.askRoles) }
+                        // What a message sent while it works does (ADR-097): here
+                        // with the session's settings, shown on SEND while it works.
+                        Lnk { objectName: "whileWorking"; visible: root.whileWorkingNow !== ""
+                              text: root.whileWorkingNow === "steer" ? "steers while working" : "QUEUES while working"
+                              base: root.whileWorkingNow === "steer" ? cAsh : cAmber
+                              onClicked: Qt.callLater(root.switchWhileWorking) }
                         Lnk { objectName: "newConversationLink"; text: "new conversation"; base: cAsh; onClicked: root.askFresh() }
                         Lnk { text: "restart"; base: cAsh; onClicked: root.askRestart() }
                         Lnk { text: "delete"; base: cAsh; onClicked: root.askDelete() }
@@ -6436,7 +6462,10 @@ Item {
                         onClicked: root.sendToAgent("👍 Go ahead.")
                     }
                     Lnk {
-                        text: "SEND"; font.pixelSize: root.fs(12)
+                        // While it works, what a send does: steer (↪) or queue (⏸).
+                        text: root.agentWorking && root.whileWorkingNow === "steer" ? "SEND ↪"
+                            : root.agentWorking && root.whileWorkingNow === "queue" ? "SEND ⏸" : "SEND"
+                        font.pixelSize: root.fs(12)
                         base: (composer.text.trim() !== "" || root.agentAttached.length > 0) ? cPhosphor : cAsh
                         onClicked: if (root.sendToAgent(composer.text)) composer.text = ""
                     }

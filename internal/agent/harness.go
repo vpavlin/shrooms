@@ -89,7 +89,30 @@ type Caps struct {
 	// Takeover: the agent can list its conversations from elsewhere (a
 	// terminal) and continue one (Conversations, Adopt).
 	Takeover bool `json:"takeover"`
+	// Steer: a message sent while it works can go in at its next step
+	// rather than wait for the turn to end (ADR-097), and the owner chooses
+	// which, per session (while_working).
+	Steer bool `json:"steer,omitempty"`
 }
+
+// ranOutReporter is a codec that can tell a turn ended because the model
+// used all its output before it answered.
+type ranOutReporter interface{ TakeRanOut() bool }
+
+// autoContinueText is the turn sent when a model ran out of output before it
+// answered: Qwen4 on bosgame-ab27 did, at 32768 and then at 65536 tokens,
+// thinking on and on (2026-12-19/20), and the owner had to notice and send
+// it again by hand.
+const autoContinueText = "[shrooms: your last turn used all its output while thinking and said nothing. " +
+	"Stop deliberating: give your answer or take the next step now, briefly. If the work is long, do one step and report.]"
+
+// maxAutoContinues bounds the turns sent by themselves in a row: a model
+// that runs out every time is not helped by more of them.
+const maxAutoContinues = 2
+
+// steerable is a codec that sends a turn written mid-turn either to steer
+// the one running or to follow it (ADR-097).
+type steerable interface{ SetSteer(on bool) }
 
 // A Codec translates between the agent and one running process: what to
 // write for each thing the agent does, and what each line the process writes

@@ -299,6 +299,8 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 		Responsibilities *[]string `json:"responsibilities"`
 		// Whether other agents may start it fresh (ADR-072).
 		FreshByAgents *bool `json:"fresh_by_agents"`
+		// What a message sent while it works does: steer or queue (ADR-097).
+		WhileWorking *string `json:"while_working"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -331,6 +333,13 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.log.Info("fresh by agents", "session", s.Name(), "on", *req.FreshByAgents, "by", h.caller(r))
+	}
+	if req.WhileWorking != nil {
+		if err := s.SetWhileWorking(*req.WhileWorking, h.caller(r)); err != nil {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
+		h.log.Info("while working", "session", s.Name(), "how", *req.WhileWorking, "by", h.caller(r))
 	}
 	if req.Model != nil {
 		if err := s.SetModel(*req.Model, h.caller(r)); err != nil {
