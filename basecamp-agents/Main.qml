@@ -3348,7 +3348,7 @@ Item {
     readonly property var boardCardList: boardCards(meshHosts)
     readonly property var boardEdgeList: boardEdges(meshHosts)
     function askDelete() { deleteDialog.open() }
-    function dialogs() { return [usageDialog, voiceDialog, deleteDialog, renameDialog, modelDialog, rolesDialog, restartDialog, freshDialog, readingDialog, cageDialog] }
+    function dialogs() { return [usageDialog, voiceDialog, deleteDialog, renameDialog, modelDialog, rolesDialog, restartDialog, freshDialog, readingDialog, cageDialog, settingsDialog] }
     function closeDialogs() { dialogs().forEach(function(d) { d.close() }) }
     function deleteDialogOpen() { return deleteDialog.visible }
     function deleteOpenSession() {
@@ -4229,6 +4229,83 @@ Item {
             }
         }
     }
+    // Every setting of the open session in one place, in four groups; each
+    // row says what it is now and opens the way to change it.
+    Dialog {
+        id: settingsDialog
+        objectName: "settingsDialog"
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(root.sz(620), root.width - root.sz(40))
+        height: Math.min(root.sz(640), root.height - root.sz(40))
+        padding: root.sz(20)
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.6) }
+        background: Rectangle { color: cPanel; radius: root.sz(12); border.color: cLine }
+        header: Item {}
+        footer: Item {}
+        function go(f) { close(); Qt.callLater(f) }
+        readonly property var info: root.agentInfo
+        contentItem: ScrollView {
+            clip: true
+            contentWidth: availableWidth
+            ColumnLayout {
+                width: parent ? parent.width : 0
+                spacing: root.sz(6)
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text { text: "SETTINGS · " + (root.agentOpen ? root.agentOpen.session : ""); color: cPhosphor; font.family: "monospace"; font.pixelSize: root.fs(12); font.letterSpacing: 1.5; Layout.fillWidth: true }
+                    Lnk { text: "close"; base: cAsh; onClicked: settingsDialog.close() }
+                }
+                SettingsHead { text: "HOW IT WORKS" }
+                SettingRow { visible: !(settingsDialog.info && settingsDialog.info.caps && !settingsDialog.info.caps.approve)
+                             readonly property bool on: !!(settingsDialog.info && settingsDialog.info.auto_approve)
+                             label: "approvals"; value: on ? "auto-approve: runs tools without asking" : "asks first"; tint: on ? cAmber : cBone
+                             onActivate: root.setAutoApprove(!on) }
+                SettingRow { visible: root.whileWorkingNow !== ""; name: "whileWorking"
+                             label: "a message while it works"; value: root.whileWorkingNow === "queue" ? "queues after its turn" : "steers, at its next step"
+                             tint: root.whileWorkingNow === "queue" ? cAmber : cBone; onActivate: Qt.callLater(root.switchWhileWorking) }
+                SettingRow { readonly property bool on: root.autoPlayOn(root.agentOpen)
+                             label: "read replies aloud"; value: on ? "on" : "off"; onActivate: root.setAutoPlay(root.agentOpen, !on) }
+                SettingsHead { text: "WHAT IT IS" }
+                SettingRow { label: "name"; value: root.agentOpen ? root.agentOpen.session : ""; onActivate: settingsDialog.go(root.askRename) }
+                SettingRow { name: "modelLink"; label: "model"
+                             value: settingsDialog.info && settingsDialog.info.model_setting ? root.shortModel(settingsDialog.info.model_setting) + " (chosen)"
+                                  : "machine's default" + (settingsDialog.info && settingsDialog.info.model ? " (" + root.shortModel(settingsDialog.info.model) + ")" : "")
+                             onActivate: settingsDialog.go(root.askModel) }
+                SettingRow { name: "rolesLink"; label: "skills"
+                             readonly property int n: settingsDialog.info ? (settingsDialog.info.skills || []).length : 0
+                             value: n === 0 ? "not said" : (settingsDialog.info.skills || []).map(function(x) { return x.name }).join(", ")
+                             onActivate: settingsDialog.go(root.askRoles) }
+                SettingsHead { text: "WHO REACHES IT" }
+                SettingRow { name: "meshesLink"; label: "meshes"
+                             value: settingsDialog.info && (settingsDialog.info.meshes || []).length ? "only " + settingsDialog.info.meshes.join(", ") : "every mesh of its machine"
+                             onActivate: settingsDialog.go(root.openMeshes) }
+                SettingRow { name: "cageLink"; label: "cage"
+                             value: settingsDialog.info && settingsDialog.info.cage ? "caged: " + root.cageWords(settingsDialog.info.cage) : "not caged"
+                             tint: settingsDialog.info && settingsDialog.info.cage ? cViolet : cBone
+                             onActivate: settingsDialog.go(root.askCage) }
+                SettingRow { name: "acceptCagedLink"; label: "tasks from caged agents"
+                             readonly property int held: settingsDialog.info && settingsDialog.info.task_requests ? settingsDialog.info.task_requests.length : 0
+                             readonly property int named: settingsDialog.info && settingsDialog.info.accept_caged_from ? settingsDialog.info.accept_caged_from.length : 0
+                             value: (settingsDialog.info && settingsDialog.info.accept_caged ? "from every cage" : named > 0 ? "from " + named + " by name" : "none")
+                                    + (held > 0 ? " · " + held + " asking" : "")
+                             tint: held > 0 ? cAmber : cBone
+                             onActivate: settingsDialog.go(function() { cagedDialog.open() }) }
+                SettingRow { label: "files from other agents"
+                             readonly property int from: settingsDialog.info && settingsDialog.info.accept_files_from ? settingsDialog.info.accept_files_from.length : 0
+                             value: (from > 0 ? "from " + from : "none allowed") + (settingsDialog.info && (settingsDialog.info.file_requests || []).length ? " · " + settingsDialog.info.file_requests.length + " asking" : "")
+                             onActivate: settingsDialog.go(root.openFiles) }
+                // The careful ones, last and apart.
+                Rectangle { Layout.fillWidth: true; Layout.topMargin: root.sz(14); height: 1; color: cRust; opacity: 0.6 }
+                SettingsHead { text: "CAREFUL"; color: cRust }
+                SettingRow { name: "newConversationLink"; label: "new conversation"; value: "start over: forgets this conversation's context"
+                             onActivate: settingsDialog.go(root.askFresh) }
+                SettingRow { label: "restart"; value: "stop its process and resume the conversation"; onActivate: settingsDialog.go(root.askRestart) }
+                SettingRow { label: "delete"; value: "remove the session"; tint: cRust; onActivate: settingsDialog.go(root.askDelete) }
+            }
+        }
+    }
     Dialog {
         id: cagedDialog
         objectName: "cagedDialog"
@@ -4765,6 +4842,36 @@ Item {
         acceptedButtons: Qt.NoButton
         hoverEnabled: true
         cursorShape: parent.linkAt(mouseX, mouseY) !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+    }
+
+    // A setting's state, outlined in its colour (the CAGED card's style).
+    component StateBadge: Text {
+        id: sbadge
+        signal clicked()
+        property color tint: cBone
+        color: tint
+        font.family: "monospace"; font.pixelSize: root.fs(9); font.letterSpacing: 1
+        leftPadding: root.sz(6); rightPadding: root.sz(6); topPadding: root.sz(2); bottomPadding: root.sz(2)
+        Rectangle { anchors.fill: parent; z: -1; radius: root.sz(4); color: "transparent"; border.color: sbadge.tint }
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: sbadge.clicked() }
+    }
+    // A row of the settings: what it is, what it is now, and the way to it.
+    component SettingRow: RowLayout {
+        id: srow2
+        signal activate()
+        property string label: ""
+        property string value: ""
+        property string name: ""
+        property color tint: cBone
+        Layout.fillWidth: true
+        spacing: root.sz(12)
+        Text { text: srow2.label; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11); Layout.preferredWidth: root.sz(230) }
+        Lnk { objectName: srow2.name; text: srow2.value + "  ›"; base: srow2.tint; font.pixelSize: root.fs(11)
+              Layout.fillWidth: true; elide: Text.ElideRight; onClicked: srow2.activate() }
+    }
+    component SettingsHead: Text {
+        Layout.topMargin: root.sz(10)
+        color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(9); font.letterSpacing: 1.5
     }
 
     component Lnk: Text {
@@ -5777,62 +5884,46 @@ Item {
                         Pulse { visible: root.agentWorking; }
                         Item { Layout.fillWidth: true }
                     }
-                    // The switches, wrapped onto more lines when the window is
-                    // narrow (a tablet): in one row the last ones were out of reach.
+                    // What is used while it works, in one line; every setting
+                    // in one place behind "settings" (bosgame-ab27/ui-ux's
+                    // proposal, 2026-12-20: some fifteen links had wrapped onto
+                    // two and three lines).
                     Flow {
                         objectName: "sessionSwitches"
                         Layout.fillWidth: true
-                        spacing: 8
-                        Lnk {
-                            // A harness that never asks has nothing to approve.
-                            visible: !(root.agentInfo && root.agentInfo.caps && !root.agentInfo.caps.approve)
-                            readonly property bool on: root.agentInfo !== null && !!root.agentInfo.auto_approve
-                            text: on ? "AUTO-APPROVE ON" : "asks first"
-                            base: on ? cPhosphor : cAsh
-                            onClicked: root.setAutoApprove(!on)
-                        }
+                        spacing: root.sz(12)
+                        Lnk { visible: root.agentWorking; text: "■ stop"; base: cRust; onClicked: root.stopTurn() }
                         Lnk { text: root.searchOpen ? "close search" : "search"; base: cSky
                               onClicked: { root.searchOpen = !root.searchOpen; if (root.searchOpen) searchField.forceActiveFocus() } }
-                        Lnk { readonly property bool on: root.autoPlayOn(root.agentOpen)
-                              text: on ? "AUTO-PLAY" : "auto-play"; base: on ? cPhosphor : cAsh
-                              onClicked: root.setAutoPlay(root.agentOpen, !on) }
-                        Lnk { objectName: "cageLink"; text: root.agentInfo && root.agentInfo.cage ? "caged" : "cage"
-                              base: root.agentInfo && root.agentInfo.cage ? cPhosphor : cAsh; onClicked: Qt.callLater(root.askCage) }
-                        // Tasks from caged agents (ADR-044, ADR-070): lit when it takes them
-                        // from every cage or some by name, amber while one waits for you.
-                        Lnk { readonly property bool on: !!(root.agentInfo && root.agentInfo.accept_caged)
-                              readonly property int held: root.agentInfo && root.agentInfo.task_requests ? root.agentInfo.task_requests.length : 0
-                              readonly property int named: root.agentInfo && root.agentInfo.accept_caged_from ? root.agentInfo.accept_caged_from.length : 0
-                              objectName: "acceptCagedLink"
-                              text: held > 0 ? "caged tasks · " + held + " asking" : on ? "CAGED TASKS" : named > 0 ? "caged tasks · " + named : "caged tasks"
-                              base: held > 0 ? cAmber : (on || named > 0) ? cViolet : cAsh
-                              onClicked: cagedDialog.open() }
-                        // Files from other agents (ADR-048): amber while a refused sender asks.
                         Lnk { readonly property int asking: root.agentInfo && root.agentInfo.file_requests ? root.agentInfo.file_requests.length : 0
-                              objectName: "filesLink"; text: asking > 0 ? "files · " + asking + " asking" : "files"
-                              base: asking > 0 ? cAmber : cAsh; onClicked: Qt.callLater(root.openFiles) }
-                        // Which of its machine's meshes it is there for (ADR-049).
-                        Lnk { readonly property var only: root.agentInfo && root.agentInfo.meshes ? root.agentInfo.meshes : []
-                              objectName: "meshesLink"; text: only.length ? "on " + only.join(", ") : "meshes"
-                              base: only.length ? cSky : cAsh; onClicked: Qt.callLater(root.openMeshes) }
-                        // The model it runs on, lit when one was chosen for it.
-                        Lnk { readonly property bool chosen: !!(root.agentInfo && root.agentInfo.model_setting)
-                              objectName: "modelLink"; text: chosen ? "MODEL" : "model"; base: chosen ? cSky : cAsh
-                              onClicked: Qt.callLater(root.askModel) }
-                        // What it is for (ADR-063), lit when its owner said.
-                        Lnk { readonly property bool set: !!(root.agentInfo && ((root.agentInfo.skills || []).length || (root.agentInfo.responsibilities || []).length))
-                              objectName: "rolesLink"; text: set ? "SKILLS" : "skills"; base: set ? cSky : cAsh
-                              onClicked: Qt.callLater(root.askRoles) }
-                        // What a message sent while it works does (ADR-097): here
-                        // with the session's settings, shown on SEND while it works.
-                        Lnk { objectName: "whileWorking"; visible: root.whileWorkingNow !== ""
-                              text: root.whileWorkingNow === "steer" ? "steers while working" : "QUEUES while working"
-                              base: root.whileWorkingNow === "steer" ? cAsh : cAmber
-                              onClicked: Qt.callLater(root.switchWhileWorking) }
-                        Lnk { objectName: "newConversationLink"; text: "new conversation"; base: cAsh; onClicked: root.askFresh() }
-                        Lnk { text: "restart"; base: cAsh; onClicked: root.askRestart() }
-                        Lnk { text: "delete"; base: cAsh; onClicked: root.askDelete() }
-                        Lnk { visible: root.agentWorking; text: "■ stop"; base: cRust; onClicked: root.stopTurn() }
+                              objectName: "filesLink"; text: "files"; base: cAsh; onClicked: Qt.callLater(root.openFiles) }
+                        Lnk { objectName: "settingsLink"; text: "settings"; base: cAsh; onClicked: settingsDialog.open() }
+                    }
+                    // What differs from the default, as badges: tapped, its setting.
+                    Flow {
+                        objectName: "sessionState"
+                        Layout.fillWidth: true
+                        spacing: root.sz(6)
+                        visible: root.agentInfo !== null
+                        StateBadge { visible: !!(root.agentInfo && root.agentInfo.cage); text: "CAGED"; tint: cViolet; onClicked: Qt.callLater(root.askCage) }
+                        StateBadge { visible: !!(root.agentInfo && root.agentInfo.auto_approve) && !(root.agentInfo.caps && !root.agentInfo.caps.approve)
+                                     text: "AUTO-APPROVE"; tint: cAmber; onClicked: settingsDialog.open() }
+                        StateBadge { visible: !!(root.agentInfo && root.agentInfo.model_setting)
+                                     text: "★ " + (root.agentInfo ? root.shortModel(root.agentInfo.model_setting || "") : ""); tint: cBone
+                                     onClicked: Qt.callLater(root.askModel) }
+                        StateBadge { visible: root.whileWorkingNow === "queue"; text: "QUEUES"; tint: cAmber; onClicked: settingsDialog.open() }
+                        StateBadge { visible: root.autoPlayOn(root.agentOpen); text: "♪"; tint: cPhosphor; onClicked: settingsDialog.open() }
+                    }
+                    // Who asks something of it: one line, until reviewed.
+                    Lnk {
+                        objectName: "requestLine"
+                        readonly property int tasks: root.agentInfo && root.agentInfo.task_requests ? root.agentInfo.task_requests.length : 0
+                        readonly property int files: root.agentInfo && root.agentInfo.file_requests ? root.agentInfo.file_requests.length : 0
+                        visible: tasks + files > 0
+                        text: "▲ " + [tasks > 0 ? (tasks === 1 ? "a caged agent asks to give it a task" : tasks + " caged agents ask to give it a task") : "",
+                                      files > 0 ? (files === 1 ? "a file waiting" : files + " files waiting") : ""].filter(function(x) { return x !== "" }).join(" · ") + "   review ›"
+                        base: cAmber; font.pixelSize: root.fs(10)
+                        onClicked: tasks > 0 ? cagedDialog.open() : Qt.callLater(root.openFiles)
                     }
                     Text {
                         text: root.agentOpen ? [root.agentOpen.name, root.agentOpen.mesh,

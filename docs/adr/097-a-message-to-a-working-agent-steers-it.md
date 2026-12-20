@@ -28,7 +28,9 @@ agent will keep going and cannot be really interrupted other than with stop".
   busy (it did when one arrived between a failed attempt and its retry,
   2026-10-07); an idle pi starts the message either way.
 - The Agents view shows the choice beside SEND ("↪ steers" / "⏸ queues"),
-  lit while the session works, and switches it with a click.
+  lit while the session works, and switches it with a click. *Amended by
+  ADR-098:* the switch moved to the session's settings panel and a QUEUES
+  badge; SEND only says what it will do ("SEND ↪" / "SEND ⏸").
 
 ## Consequences
 

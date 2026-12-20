@@ -1150,6 +1150,7 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
     var cageOffer by remember { mutableStateOf<CageOffer?>(null) }
     var cageOpts by remember { mutableStateOf(SessionCage("")) }
     var renaming by remember { mutableStateOf<String?>(null) }
+    var settingsOpen by remember { mutableStateOf(false) }
     // The model dialog: what is typed, and the models its machine's sessions run on, to pick from.
     var modelDraft by remember { mutableStateOf<String?>(null) }
     // What it is for (ADR-063), as edited: skills' lines, responsibilities' lines.
@@ -1724,6 +1725,95 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
             },
         )
     }
+    // Every setting of the session in one place, in four groups; each row says
+    // what it is now and opens the way to change it.
+    if (settingsOpen) {
+        val i = info
+        fun go(f: () -> Unit) { settingsOpen = false; f() }
+        androidx.compose.ui.window.Dialog(onDismissRequest = { settingsOpen = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            Column(Modifier.fillMaxSize().background(Palette.Void).verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("←", color = Palette.Phosphor, style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.clickable { settingsOpen = false }.padding(end = 12.dp))
+                    Text("SETTINGS · ${o.session}", style = MaterialTheme.typography.labelMedium, color = Palette.Phosphor)
+                }
+                SettingsHead("HOW IT WORKS")
+                if (i?.approves != false) {
+                    val auto = i?.autoApprove == true
+                    SettingRow("approvals", if (auto) "auto-approve: runs tools without asking" else "asks first", if (auto) Palette.Amber else Palette.Bone) {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { client.setAutoApprove(o.session, !auto) } }
+                                .onSuccess { info = i?.copy(autoApprove = !auto) }
+                                .onFailure { actionError = it.message ?: "could not change it" }
+                        }
+                    }
+                }
+                if (whileWorking.isNotEmpty()) {
+                    SettingRow("a message while it works", if (whileWorking == "queue") "queues after its turn" else "steers, at its next step",
+                        if (whileWorking == "queue") Palette.Amber else Palette.Bone) {
+                        val to = if (whileWorking == "steer") "queue" else "steer"
+                        val was = whileWorking
+                        whileWorking = to
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { client.setWhileWorking(o.session, to) } }
+                                .onFailure { whileWorking = was; actionError = it.message ?: "could not change it" }
+                        }
+                    }
+                }
+                SettingRow("read replies aloud", if (autoPlay) "on" else "off") {
+                    val last = maxOf(info?.lastSeq ?: 0, events.lastOrNull()?.seq ?: 0)
+                    Speech.setAutoPlay(ctx, o.host, o.session, !autoPlay, last)
+                }
+                SettingsHead("WHAT IT IS")
+                SettingRow("name", o.session) { go { renaming = o.session } }
+                val chosen = i?.modelSetting.orEmpty()
+                SettingRow("model", if (chosen.isNotEmpty()) shortModel(chosen) + " (chosen)" else "machine's default" +
+                    (i?.model?.takeIf { it.isNotEmpty() }?.let { " (${shortModel(it)})" } ?: "")) {
+                    go {
+                        modelDraft = chosen.ifEmpty { info?.model.orEmpty() }
+                        modelsSeen = emptyList()
+                        scope.launch {
+                            modelsSeen = withContext(Dispatchers.IO) {
+                                runCatching { client.sessions() }.getOrDefault(emptyList())
+                                    .filter { it.harness == (info?.harness ?: "claude") }
+                                    .flatMap { listOf(it.model, it.modelSetting) }.filter { it.isNotEmpty() && it != "<synthetic>" }.distinct().sorted()
+                            }
+                        }
+                    }
+                }
+                SettingRow("skills", i?.skills?.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.name } ?: "not said") {
+                    go { rolesDraft = skillsText(info?.skills.orEmpty()) to info?.responsibilities.orEmpty().joinToString("\n") }
+                }
+                SettingsHead("WHO REACHES IT")
+                val only = i?.meshes.orEmpty()
+                SettingRow("meshes", if (only.isEmpty()) "every mesh of its machine" else "only ${only.joinToString(", ")}") { go { meshesOpen = true } }
+                SettingRow("cage", i?.cage?.let { "caged: ${cageWords(it)}" } ?: "not caged", if (i?.cage != null) Palette.Violet else Palette.Bone) {
+                    go {
+                        cageOpts = info?.cage ?: SessionCage("")
+                        cageOffer = null
+                        cageAsk = true
+                        scope.launch { cageOffer = withContext(Dispatchers.IO) { client.offer().cage } }
+                    }
+                }
+                val held = i?.taskRequests?.size ?: 0
+                val named = i?.acceptCagedFrom?.size ?: 0
+                SettingRow("tasks from caged agents", (if (i?.acceptCaged == true) "from every cage" else if (named > 0) "from $named by name" else "none") +
+                    (if (held > 0) " · $held asking" else ""), if (held > 0) Palette.Amber else Palette.Bone) { go { cagedOpen = true } }
+                val from = i?.acceptFilesFrom?.size ?: 0
+                val asking = i?.fileRequests?.size ?: 0
+                SettingRow("files from other agents", (if (from > 0) "from $from" else "none allowed") + (if (asking > 0) " · $asking asking" else ""),
+                    if (asking > 0) Palette.Amber else Palette.Bone) { go { filesOpen = true } }
+                // The careful ones, last and apart.
+                Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(1.dp).background(Palette.Rust))
+                SettingsHead("CAREFUL", Palette.Rust)
+                SettingRow("new conversation", "start over: forgets this conversation's context") { go { askFresh = true } }
+                SettingRow("restart", "stop its process and resume the conversation") { go { askRestart = true } }
+                SettingRow("delete", "remove the session", Palette.Rust) { go { askDelete = true } }
+            }
+        }
+    }
     // A fresh conversation (ADR-072), and whether other agents may ask for one.
     if (askFresh) {
         val caged = info?.cage != null
@@ -1842,85 +1932,34 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
                     Box(Modifier.fillMaxWidth(f).height(2.dp).background(contextColour(i.contextUsed, i.contextWindow)))
                 }
             }
-            // Wrapped onto as many lines as it takes: in one row the controls
-            // past the phone's edge (cage, restart, delete) could not be reached.
-            @OptIn(ExperimentalLayoutApi::class)
-            FlowRow(verticalArrangement = Arrangement.Center, modifier = Modifier.padding(start = 22.dp, end = 8.dp)) {
-                val auto = i?.autoApprove == true
-                // A harness that never asks has nothing to approve.
-                if (i?.approves != false) Link(if (auto) "AUTO-APPROVE" else "asks first", if (auto) Palette.Phosphor else Palette.Ash) {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { runCatching { client.setAutoApprove(o.session, !auto) } }
-                            .onSuccess { info = i?.copy(autoApprove = !auto) }
-                            .onFailure { actionError = it.message ?: "could not change it" }
-                    }
-                }
-                Link(if (autoPlay) "AUTO-PLAY" else "auto-play", if (autoPlay) Palette.Phosphor else Palette.Ash) {
-                    val last = maxOf(info?.lastSeq ?: 0, events.lastOrNull()?.seq ?: 0)
-                    Speech.setAutoPlay(ctx, o.host, o.session, !autoPlay, last)
-                }
+            // What is used while it works, in one line; every setting in one
+            // place behind "settings" (bosgame-ab27/ui-ux's proposal,
+            // 2026-12-20: some fourteen links wrapped onto several lines).
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 22.dp, end = 8.dp)) {
                 if (working) Link("■ stop", Palette.Rust) { stopTurn() }
                 Link(if (searching) "close search" else "search", Palette.Sky) { searching = !searching }
-                // Tasks from caged agents (ADR-044, ADR-070): lit when it takes them from
-                // every cage, amber while one waits for you to allow or decline it.
-                val takesCaged = info?.acceptCaged == true
-                val held = info?.taskRequests?.size ?: 0
-                val named = info?.acceptCagedFrom?.size ?: 0
-                Link(when {
-                    held > 0 -> "caged tasks · $held asking"
-                    takesCaged -> "CAGED TASKS"
-                    named > 0 -> "caged tasks · $named"
-                    else -> "caged tasks"
-                }, when {
-                    held > 0 -> Palette.Amber
-                    takesCaged || named > 0 -> Palette.Violet
-                    else -> Palette.Ash
-                }) { cagedOpen = true }
-                // Files from other agents (ADR-048): amber while someone asks to send some.
-                val asking = info?.fileRequests?.size ?: 0
-                Link(if (asking > 0) "files · $asking asking" else "files", if (asking > 0) Palette.Amber else Palette.Ash) { filesOpen = true }
-                // Which of its machine's meshes it is there for (ADR-049).
-                val only = info?.meshes.orEmpty()
-                Link(if (only.isEmpty()) "meshes" else "on ${only.joinToString(", ")}", if (only.isEmpty()) Palette.Ash else Palette.Sky) { meshesOpen = true }
-                Link(if (info?.cage != null) "caged" else "cage", if (info?.cage != null) Palette.Phosphor else Palette.Ash) {
-                    cageOpts = info?.cage ?: SessionCage("")
-                    cageOffer = null
-                    cageAsk = true
-                    scope.launch { cageOffer = withContext(Dispatchers.IO) { client.offer().cage } }
-                }
-                // The model it runs on (lit when one was chosen for it), as the name is renamed.
-                val chosen = info?.modelSetting.orEmpty()
-                Link(if (chosen.isEmpty()) "model" else "MODEL", if (chosen.isEmpty()) Palette.Ash else Palette.Sky) {
-                    modelDraft = chosen.ifEmpty { info?.model.orEmpty() }
-                    modelsSeen = emptyList()
-                    scope.launch {
-                        modelsSeen = withContext(Dispatchers.IO) {
-                            runCatching { client.sessions() }.getOrDefault(emptyList())
-                                .filter { it.harness == (info?.harness ?: "claude") }
-                                .flatMap { listOf(it.model, it.modelSetting) }.filter { it.isNotEmpty() && it != "<synthetic>" }.distinct().sorted()
-                        }
-                    }
-                }
-                // What it is for (ADR-063), lit when its owner said.
-                val hasRoles = !info?.skills.isNullOrEmpty() || !info?.responsibilities.isNullOrEmpty()
-                Link(if (hasRoles) "SKILLS" else "skills", if (hasRoles) Palette.Sky else Palette.Ash) {
-                    rolesDraft = skillsText(info?.skills.orEmpty()) to info?.responsibilities.orEmpty().joinToString("\n")
-                }
-                if (whileWorking.isNotEmpty()) {
-                    Link(if (whileWorking == "steer") "steers while working" else "QUEUES while working",
-                        if (whileWorking == "steer") Palette.Ash else Palette.Amber) {
-                        val to = if (whileWorking == "steer") "queue" else "steer"
-                        val was = whileWorking
-                        whileWorking = to
-                        scope.launch {
-                            withContext(Dispatchers.IO) { runCatching { client.setWhileWorking(o.session, to) } }
-                                .onFailure { whileWorking = was; actionError = it.message ?: "could not change it" }
-                        }
-                    }
-                }
-                Link("new conversation", Palette.Ash) { askFresh = true }
-                Link("restart", Palette.Ash) { askRestart = true }
-                Link("delete", Palette.Ash) { askDelete = true }
+                Link("files", Palette.Ash) { filesOpen = true }
+                Link("settings", Palette.Ash) { settingsOpen = true }
+            }
+            // What differs from the default, as badges: tapped, its setting.
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(modifier = Modifier.padding(start = 30.dp, end = 8.dp, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (i?.cage != null) StateBadge("CAGED", Palette.Violet) { cageOpts = i.cage; cageOffer = null; cageAsk = true }
+                if (i?.autoApprove == true && i.approves) StateBadge("AUTO-APPROVE", Palette.Amber) { settingsOpen = true }
+                if (!i?.modelSetting.isNullOrEmpty()) StateBadge("★ " + shortModel(i!!.modelSetting), Palette.Bone) { settingsOpen = true }
+                if (whileWorking == "queue") StateBadge("QUEUES", Palette.Amber) { settingsOpen = true }
+                if (autoPlay) StateBadge("♪", Palette.Phosphor) { settingsOpen = true }
+            }
+            // Who asks something of it: one line, until reviewed.
+            val heldTasks = info?.taskRequests?.size ?: 0
+            val askingFiles = info?.fileRequests?.size ?: 0
+            if (heldTasks + askingFiles > 0) {
+                Text("▲ " + listOfNotNull(
+                    if (heldTasks == 1) "a caged agent asks to give it a task" else if (heldTasks > 1) "$heldTasks caged agents ask to give it a task" else null,
+                    if (askingFiles == 1) "a file waiting" else if (askingFiles > 1) "$askingFiles files waiting" else null,
+                ).joinToString(" · ") + "   review ›",
+                    style = MaterialTheme.typography.labelSmall, color = Palette.Amber,
+                    modifier = Modifier.padding(start = 30.dp, top = 4.dp).clickable { if (heldTasks > 0) cagedOpen = true else filesOpen = true })
             }
             if (keptAt != 0L) {
                 Text("offline — as it was ${whenSaid(keptAt)}", style = MaterialTheme.typography.labelSmall, color = Palette.Amber,
@@ -2796,3 +2835,27 @@ private fun RecordingDialog(to: OpenSession, startedAt: Long, onSend: () -> Unit
     }
 }
 
+
+/** A setting's state, outlined in its colour (the CAGED card's style). */
+@Composable
+private fun StateBadge(text: String, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    Text(text, style = MaterialTheme.typography.labelSmall, color = tint,
+        modifier = Modifier.border(1.dp, tint, RoundedCornerShape(4.dp)).clickable { onClick() }.padding(horizontal = 6.dp, vertical = 2.dp))
+}
+
+@Composable
+private fun SettingsHead(text: String, color: androidx.compose.ui.graphics.Color = Palette.Ash) {
+    Text(text, style = MaterialTheme.typography.labelSmall, color = color, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
+}
+
+/** A row of the settings: what it is, what it is now, and the way to it. */
+@Composable
+private fun SettingRow(label: String, value: String, tint: androidx.compose.ui.graphics.Color = Palette.Bone, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 8.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Palette.Ash)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(value, style = MaterialTheme.typography.bodyMedium, color = tint, modifier = Modifier.weight(1f))
+            Text("›", style = MaterialTheme.typography.titleMedium, color = Palette.Ash)
+        }
+    }
+}
