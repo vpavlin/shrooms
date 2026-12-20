@@ -3,7 +3,7 @@
 **Status:** accepted 2026-12-20 by the owner ("sounds good"), from the ui-ux
 session's review
 (`http://files.pi5.office.mesh/projects/shrooms-settings-review/shrooms-session-settings-proposal-2026-12-20.md`);
-steps 1 and 2 built in both apps.
+steps 1 and 2 built in both apps; editors in place from Agents 0.70.3.
 
 ## Context
 
@@ -21,8 +21,14 @@ goal was to only have the send button down there".
 1. **The header keeps four things:** stop (while the session works), search,
    files and settings.
 2. **Settings opens one panel** (a dialog in Basecamp, a full-screen page on
-   Android) with each setting as a row that shows its current value and opens
-   what changed it before. The rows are grouped as *how it works* (approvals,
+   Android) with each setting as a row that shows its current value. A switch
+   (approvals, steer or queue, read aloud) flips where it is; any other row
+   opens its editor under it, in the panel, one at a time. No second dialog
+   opens over the panel: the first build did that, and the owner: "settings
+   items open a modal - I would move it all (models, meshes...) into the
+   setting window". Only delete still asks in a dialog of its own. Files and
+   tasks from caged agents keep their own dialogs too, for the header's
+   "files" and the request line; the same editor is in both. The rows are grouped as *how it works* (approvals,
    a message while it works, read aloud), *what it is* (name, model, skills)
    and *who reaches it* (meshes, cage, tasks from caged agents, files). Below a
    rule, *careful*: new conversation, restart, delete. A row shows only where
