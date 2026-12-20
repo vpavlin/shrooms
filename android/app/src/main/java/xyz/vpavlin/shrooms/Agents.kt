@@ -2118,6 +2118,26 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
                 )
             }
             Spacer(Modifier.width(8.dp))
+            // While it works, the button steers it (in at its next step) or
+            // queues behind its turn (ADR-097); a tap on the word switches.
+            // Only where the harness can steer.
+            var whileWorking by remember(info?.whileWorking) { mutableStateOf(info?.whileWorking.orEmpty()) }
+            if (whileWorking.isNotEmpty()) {
+                Text(if (whileWorking == "steer") "↪\nsteers" else "⏸\nqueues",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (!working) Palette.Ash else if (whileWorking == "steer") Palette.Phosphor else Palette.Amber,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.clickable {
+                        val to = if (whileWorking == "steer") "queue" else "steer"
+                        val was = whileWorking
+                        whileWorking = to
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { client.setWhileWorking(o.session, to) } }
+                                .onFailure { whileWorking = was; actionError = it.message ?: "could not change it" }
+                        }
+                    }.padding(horizontal = 6.dp))
+                Spacer(Modifier.width(4.dp))
+            }
             val canSend = (input.isNotBlank() || attached.isNotEmpty()) && uploading.isEmpty()
             // With nothing written and the agent done, the button says yes:
             // a turn so often ends in "shall I go ahead?" that typing "go"

@@ -180,6 +180,31 @@ func TestAPiTurnOutOfOutputSaysSo(t *testing.T) {
 	}
 }
 
+// A turn that ran out of output before it answered is continued by itself,
+// once the turn has ended, and the continuation is answered (bosgame-ab27,
+// 2026-12-20: Qwen4 thought through 65536 tokens and the owner had to send it
+// again by hand).
+func TestARunOutTurnContinuesByItself(t *testing.T) {
+	_, s := newPiSession(t)
+	s.Send("ramble", "")
+	cont := waitFor(t, s, 0, func(e Event) bool { return e.Kind == "message" && e.By == "auto-continue" })
+	if !strings.Contains(string(cont.Data), "used all its output while thinking") {
+		t.Fatalf("the continuation: %s", cont.Data)
+	}
+	waitFor(t, s, cont.Seq, func(e Event) bool { return strings.HasPrefix(assistantText(e), "echo: [shrooms: your last turn") })
+	n := 0
+	s.mu.Lock()
+	for _, e := range s.events {
+		if e.Kind == "message" && e.By == "auto-continue" {
+			n++
+		}
+	}
+	s.mu.Unlock()
+	if n != 1 {
+		t.Errorf("continued %d times for one turn that ran out", n)
+	}
+}
+
 // What was said in pi before the agent had the session — read from pi's own
 // session file — is its history, and searchable.
 func TestAPiSessionsHistoryIsItsTranscript(t *testing.T) {

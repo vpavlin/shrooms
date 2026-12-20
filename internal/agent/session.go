@@ -176,6 +176,7 @@ type Session struct {
 	modelSet        string    // the model chosen for it; "" for its harness's default
 	freshByAgents   bool      // other agents may start it fresh (ADR-072)
 	queueWorking    bool      // messages sent while it works wait for the turn's end (ADR-097); steer otherwise
+	autoContinues   int       // turns sent by themselves in a row after one ran out of output
 	skills          []Skill   // what it is good at, as its owner set it (roles.go)
 	duties          []string  // what it owns and may do without asking
 	turns           uint64
@@ -1363,6 +1364,9 @@ func (s *Session) read(p *proc) {
 				s.m.log.Warn("could not auto-approve", "session", s.Name(), "err", err)
 			}
 		}
+		if head.Type == "result" {
+			s.afterTurn(p)
+		}
 		s.mu.Unlock()
 	}
 	<-p.done
@@ -1387,6 +1391,30 @@ func (s *Session) read(p *proc) {
 	}
 	s.state = Idle
 	s.record("stopped", "", map[string]string{"reason": reason})
+}
+
+// afterTurn continues a turn that ran out of output before it answered, by
+// itself, up to maxAutoContinues in a row; a turn that answered resets the
+// count. Called with s.mu held, with the turn's result just recorded.
+func (s *Session) afterTurn(p *proc) {
+	r, ok := p.codec.(ranOutReporter)
+	if !ok {
+		return
+	}
+	if !r.TakeRanOut() {
+		s.autoContinues = 0
+		return
+	}
+	if s.autoContinues >= maxAutoContinues || len(s.queued) > 0 {
+		s.autoContinues = 0
+		return
+	}
+	s.autoContinues++
+	if err := s.send(autoContinueText, "auto-continue", nil); err != nil {
+		s.m.log.Warn("could not continue a turn that ran out of output", "session", s.Name(), "err", err)
+		return
+	}
+	s.m.log.Info("continued a turn that ran out of output", "session", s.Name(), "time", s.autoContinues)
 }
 
 // partial passes reply text on to listeners as it is written. Only text: the

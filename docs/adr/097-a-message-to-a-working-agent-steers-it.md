@@ -35,5 +35,10 @@ agent will keep going and cannot be really interrupted other than with stop".
 - A correction reaches a working pi at its next step instead of after the turn.
 - Steering cuts a turn's remaining plan short; to keep the plan and add to it,
   the owner switches the session to queue.
-- Android's switch follows (the setting works there already: its messages go
-  through the same agent).
+- Android shows the same switch above its send button (Agents 0.70.0, vc 70).
+- Also in this change, because it showed up while using the steered sessions: a
+  pi turn that runs out of output before it answers (Qwen4 thought through
+  32768, then 65536 tokens) is continued by the agent by itself, with a turn
+  telling the model to answer or take the next step now, at most twice in a
+  row (`afterTurn`). On bosgame the model server caps thinking as well
+  (`--reasoning-budget 24576`), so it is the exception.

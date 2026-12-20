@@ -193,6 +193,17 @@ type piCodec struct {
 	sent      []string // prompts written and not yet seen back as pi's user messages
 	ui        map[string]piDialog
 	followUp  bool // a message sent mid-turn waits for the turn's end (ADR-097)
+	ranOut    bool // this turn ran out of output before it answered
+}
+
+// TakeRanOut is whether the turn just ended ran out of output before a word
+// of answer or a tool call, and forgets it.
+func (c *piCodec) TakeRanOut() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r := c.ranOut
+	c.ranOut = false
+	return r
 }
 
 // SetSteer: a message sent while pi works goes in at its next step (steer),
@@ -442,6 +453,7 @@ func (c *piCodec) Decode(line json.RawMessage) []json.RawMessage {
 			// show, twice, and the person saw a session that never answered.
 			if m.StopReason == "length" && !answers(content) {
 				c.failed = true
+				c.ranOut = true
 				content = append(content, map[string]any{"type": "text", "text": fmt.Sprintf(
 					"error: the model used all its output (%d tokens) before it answered, so nothing was said. "+
 						"Send it again; if it happens again, start a fresh conversation or switch to another model.", m.Usage.Output)})
