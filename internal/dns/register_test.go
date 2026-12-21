@@ -1,6 +1,10 @@
 package dns
 
-import "testing"
+import (
+	"runtime"
+	"strings"
+	"testing"
+)
 
 // Every suffix the server answers has to be registered, or the unregistered
 // one is answerable by `dig @…` and dead everywhere else — which is the exact
@@ -44,6 +48,17 @@ func TestRoutingDomainsFallsBackToDefault(t *testing.T) {
 // quoted — an unquoted ~ is a home directory to a shell.
 func TestRegisterCommandIsRunnable(t *testing.T) {
 	got := RegisterCommand("sudo ", "shrooms0", "fd00::1", DefaultSuffix, LegacySuffix)
+	if runtime.GOOS == "darwin" {
+		for _, want := range []string{"sudo mkdir -p /etc/resolver", "nameserver fd00::1", "/etc/resolver/" + DefaultSuffix, "/etc/resolver/" + LegacySuffix} {
+			if !strings.Contains(got, want) {
+				t.Errorf("missing %q in:\n%s", want, got)
+			}
+		}
+		if plain := RegisterCommand("", "utun4", "fd00::1", DefaultSuffix); !strings.HasPrefix(plain, "mkdir -p ") {
+			t.Errorf("an empty prefix should leave the command bare: %s", plain)
+		}
+		return
+	}
 	want := "sudo resolvectl dns shrooms0 fd00::1 && " +
 		"sudo resolvectl domain shrooms0 '~" + DefaultSuffix + "' '~" + LegacySuffix + "'"
 	if got != want {

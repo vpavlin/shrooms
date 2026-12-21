@@ -66,8 +66,8 @@ func run() error {
 	claude := flag.String("claude", "claude", "the claude binary")
 	// $SHROOMS_SOCKET, as the agent's own socket takes $SHROOMS_AGENT_SOCKET:
 	// how an agent started without arguments, by the Agents core in Basecamp
-	// (ADR-094), is pointed elsewhere.
-	daemonSock := "/run/shrooms/shrooms.sock"
+	// (ADR-094), is pointed elsewhere. The default is the platform's (ADR-087).
+	daemonSock := agent.DefaultDaemonSocket
 	if v := os.Getenv("SHROOMS_SOCKET"); v != "" {
 		daemonSock = v
 	}

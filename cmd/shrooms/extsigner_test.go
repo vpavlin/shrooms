@@ -141,12 +141,10 @@ func TestExternalSignerRunsACommand(t *testing.T) {
 	d := sha256.Sum256([]byte("a credential"))
 	sig := hex.EncodeToString(ed25519.Sign(priv, d[:]))
 
-	// printf rather than echo, because the digest is appended as the command's
-	// last argument and echo would print that too — which the parser then sees
-	// as 96 bytes of hex and refuses. That refusal is correct and worth
-	// keeping: a signing command must print the signature and nothing else,
-	// and one that prints more is caught rather than guessed at.
-	e := &externalSigner{auth: auth, out: devnull(t), command: "printf " + sig}
+	// printf '%s%.0s' prints sig and consumes the trailing digest argument
+	// without printing it, on both GNU and BSD printf (BSD printf exits 1 if a
+	// format string has no specifier for an extra argument).
+	e := &externalSigner{auth: auth, out: devnull(t), command: "printf %s%.0s " + sig}
 	got, err := e.SignDigest(d)
 	if err != nil {
 		t.Fatalf("the command path failed: %v", err)

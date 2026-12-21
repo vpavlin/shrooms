@@ -95,6 +95,7 @@ not described. That they are all here is checked; what they say is not.
 | `internal/resolvconf` | Package resolvconf reads the name servers the machine itself resolves with. |
 | `internal/rln` | Package rln answers the RLN questions of the delivery library's plugin (liblogosdelivery_rln.h) for the daemon, through a helper on the host (ADR-086, stage 2). |
 | `internal/service` | Package service publishes local ports on the mesh under their own names. |
+| `internal/sock` | Package sock holds the daemon's control socket paths so the CLI, the agent, and the tests share one definition per platform. |
 | `internal/state` | Package state handles on-disk configuration and persistent device state. |
 | `internal/topic` | Package topic derives the mesh's rotating rendezvous content topics. |
 | `internal/ustack` | Package ustack is a userspace TCP stack holding this device's own overlay addresses, for a process that cannot use the kernel's: the Android app, which is outside its own tunnel (ADR-083). |

@@ -11,7 +11,9 @@
 #include <fcntl.h>
 #include <mutex>
 #include <signal.h>
+#ifdef __linux__
 #include <sys/prctl.h>
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -152,7 +154,13 @@ void BundledAgent::start()
                         std::vector<char*> argv = {const_cast<char*>(bin.c_str()), nullptr};
                         pid_t pid = ::fork();
                         if (pid == 0) {
+#ifdef __linux__
                             ::prctl(PR_SET_PDEATHSIG, SIGTERM);
+#endif
+                            // macOS has no parent-death signal: an agent left
+                            // by a Basecamp killed outright keeps running, and
+                            // the next start finds it answering and uses it
+                            // ("external") rather than starting a second one.
                             int fd = ::open(log.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
                             if (fd >= 0) { ::dup2(fd, 1); ::dup2(fd, 2); }
                             int nul = ::open("/dev/null", O_RDONLY);

@@ -22,7 +22,9 @@
 
   outputs = { nixpkgs, shrooms, ... }:
     let
-      systems = [ "x86_64-linux" "aarch64-linux" ];
+      # macOS too, for the Apple Silicon packages (#80): the agent is pure Go
+      # and cross-builds; only the wrapper below differs (Mach-O).
+      systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" "x86_64-darwin" ];
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in {
       packages = forAll (pkgs:
@@ -43,20 +45,27 @@
           inherit agent;
           # lib/libshroomsagentblob.a: the binary as the symbol
           # shrooms_agent_bin, its length as shrooms_agent_bin_len.
-          default = pkgs.runCommandCC "shroomsagentblob" { } ''
+          # ELF on Linux; on macOS Mach-O, whose C symbols carry a leading
+          # underscore and which has no .rodata or GNU-stack note.
+          default = let
+            darwin = pkgs.stdenv.hostPlatform.isDarwin;
+            sym = n: (if darwin then "_" else "") + n;
+            section = if darwin then "__TEXT,__const" else ".rodata";
+            stackNote = if darwin then "" else ''.section .note.GNU-stack,"",%progbits'';
+          in pkgs.runCommandCC "shroomsagentblob" { } ''
             mkdir -p $out/lib $out/include
             cat > blob.S <<EOF
-              .section .rodata
-              .global shrooms_agent_bin
-              .balign 16
-            shrooms_agent_bin:
+              .section ${section}
+              .globl ${sym "shrooms_agent_bin"}
+              .p2align 4
+            ${sym "shrooms_agent_bin"}:
               .incbin "${agent}/bin/shrooms-agent"
-            shrooms_agent_bin_end:
-              .global shrooms_agent_bin_len
-              .balign 8
-            shrooms_agent_bin_len:
-              .quad shrooms_agent_bin_end - shrooms_agent_bin
-              .section .note.GNU-stack,"",%progbits
+            ${sym "shrooms_agent_bin_end"}:
+              .globl ${sym "shrooms_agent_bin_len"}
+              .p2align 3
+            ${sym "shrooms_agent_bin_len"}:
+              .quad ${sym "shrooms_agent_bin_end"} - ${sym "shrooms_agent_bin"}
+              ${stackNote}
             EOF
             $CC -c -fPIC blob.S -o blob.o
             $AR rcs $out/lib/libshroomsagentblob.a blob.o
