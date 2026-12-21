@@ -39,6 +39,17 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun CagedTasksDialog(client: AgentClient, session: String, start: AgentSession?, onChanged: (AgentSession) -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Caged tasks · $session") },
+        confirmButton = { TextButton(onClick = onClose) { Text("Done") } },
+        text = { CagedTasksPanel(client, session, start, onChanged, Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) },
+    )
+}
+
+/** The same, in place: under its row in the session's settings. */
+@Composable
+fun CagedTasksPanel(client: AgentClient, session: String, start: AgentSession?, onChanged: (AgentSession) -> Unit, modifier: Modifier = Modifier) {
     var info by remember { mutableStateOf(start) }
     var adding by remember { mutableStateOf("") }
     var said by remember { mutableStateOf("") }
@@ -58,61 +69,54 @@ fun CagedTasksDialog(client: AgentClient, session: String, start: AgentSession?,
     }
     val allowed = info?.acceptCagedFrom.orEmpty()
     val all = info?.acceptCaged == true
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Caged tasks · $session") },
-        confirmButton = { TextButton(onClick = onClose) { Text("Done") } },
-        text = {
-            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (said.isNotEmpty()) Text(said, color = Palette.Rust, style = MaterialTheme.typography.labelSmall)
-                val asks = info?.taskRequests.orEmpty()
-                if (asks.isNotEmpty()) {
-                    Text("WANTS TO GIVE IT A TASK", style = MaterialTheme.typography.labelSmall, color = Palette.Amber)
-                    // One row per cage: allowing or declining acts on all its held tasks.
-                    for ((from, tasks) in asks.groupBy { it.from }) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(from, style = MaterialTheme.typography.bodySmall, color = Palette.Bone)
-                            for (t in tasks) Text(t.title.ifEmpty { t.task }, style = MaterialTheme.typography.labelSmall,
-                                color = Palette.Ash, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Text("allow", color = Palette.Phosphor, style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.clickable { change("allow") { client.setAcceptCagedFrom(session, AgentFiles.allow(allowed, from)) } }.padding(6.dp))
-                        Text("decline", color = Palette.Rust, style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.clickable { change("decline") { client.declineTasksFrom(session, from) } }.padding(6.dp))
-                    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (said.isNotEmpty()) Text(said, color = Palette.Rust, style = MaterialTheme.typography.labelSmall)
+        val asks = info?.taskRequests.orEmpty()
+        if (asks.isNotEmpty()) {
+            Text("WANTS TO GIVE IT A TASK", style = MaterialTheme.typography.labelSmall, color = Palette.Amber)
+            // One row per cage: allowing or declining acts on all its held tasks.
+            for ((from, tasks) in asks.groupBy { it.from }) Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(from, style = MaterialTheme.typography.bodySmall, color = Palette.Bone)
+                    for (t in tasks) Text(t.title.ifEmpty { t.task }, style = MaterialTheme.typography.labelSmall,
+                        color = Palette.Ash, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("FROM EVERY CAGED AGENT", style = MaterialTheme.typography.labelSmall, color = Palette.Ash)
-                        Text(if (all) "on: any cage on the mesh may give it tasks" else "off: only those below",
-                            style = MaterialTheme.typography.labelSmall, color = if (all) Palette.Violet else Palette.Ash)
-                    }
-                    Text(if (all) "turn off" else "turn on", color = if (all) Palette.Rust else Palette.Violet,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.clickable { change("change it") { client.setAcceptCaged(session, !all) } }.padding(6.dp))
-                }
-                Text("TAKES TASKS FROM", style = MaterialTheme.typography.labelSmall, color = Palette.Ash, modifier = Modifier.padding(top = 8.dp))
-                if (allowed.isEmpty()) Text("no cage by name", style = MaterialTheme.typography.bodySmall, color = Palette.Ash)
-                for (e in allowed) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(e, style = MaterialTheme.typography.bodySmall, color = Palette.Bone, modifier = Modifier.weight(1f))
-                    Text("×", color = Palette.Rust, modifier = Modifier.clickable {
-                        change("remove") { client.setAcceptCagedFrom(session, AgentFiles.deny(allowed, e)) }
-                    }.padding(horizontal = 10.dp, vertical = 4.dp))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(adding, { adding = it }, modifier = Modifier.weight(1f), singleLine = true,
-                        placeholder = { Text("machine/session or machine/*", style = MaterialTheme.typography.labelSmall) },
-                        textStyle = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.width(8.dp))
-                    Text("add", color = if (AgentFiles.valid(adding)) Palette.Phosphor else Palette.Ash,
-                        style = MaterialTheme.typography.labelSmall, modifier = Modifier.clickable {
-                            if (AgentFiles.valid(adding)) {
-                                val e = adding.trim(); adding = ""
-                                change("add") { client.setAcceptCagedFrom(session, AgentFiles.allow(allowed, e)) }
-                            }
-                        }.padding(6.dp))
-                }
+                Text("allow", color = Palette.Phosphor, style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.clickable { change("allow") { client.setAcceptCagedFrom(session, AgentFiles.allow(allowed, from)) } }.padding(6.dp))
+                Text("decline", color = Palette.Rust, style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.clickable { change("decline") { client.declineTasksFrom(session, from) } }.padding(6.dp))
             }
-        },
-    )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("FROM EVERY CAGED AGENT", style = MaterialTheme.typography.labelSmall, color = Palette.Ash)
+                Text(if (all) "on: any cage on the mesh may give it tasks" else "off: only those below",
+                    style = MaterialTheme.typography.labelSmall, color = if (all) Palette.Violet else Palette.Ash)
+            }
+            Text(if (all) "turn off" else "turn on", color = if (all) Palette.Rust else Palette.Violet,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.clickable { change("change it") { client.setAcceptCaged(session, !all) } }.padding(6.dp))
+        }
+        Text("TAKES TASKS FROM", style = MaterialTheme.typography.labelSmall, color = Palette.Ash, modifier = Modifier.padding(top = 8.dp))
+        if (allowed.isEmpty()) Text("no cage by name", style = MaterialTheme.typography.bodySmall, color = Palette.Ash)
+        for (e in allowed) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(e, style = MaterialTheme.typography.bodySmall, color = Palette.Bone, modifier = Modifier.weight(1f))
+            Text("×", color = Palette.Rust, modifier = Modifier.clickable {
+                change("remove") { client.setAcceptCagedFrom(session, AgentFiles.deny(allowed, e)) }
+            }.padding(horizontal = 10.dp, vertical = 4.dp))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(adding, { adding = it }, modifier = Modifier.weight(1f), singleLine = true,
+                placeholder = { Text("machine/session or machine/*", style = MaterialTheme.typography.labelSmall) },
+                textStyle = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.width(8.dp))
+            Text("add", color = if (AgentFiles.valid(adding)) Palette.Phosphor else Palette.Ash,
+                style = MaterialTheme.typography.labelSmall, modifier = Modifier.clickable {
+                    if (AgentFiles.valid(adding)) {
+                        val e = adding.trim(); adding = ""
+                        change("add") { client.setAcceptCagedFrom(session, AgentFiles.allow(allowed, e)) }
+                    }
+                }.padding(6.dp))
+        }
+    }
 }

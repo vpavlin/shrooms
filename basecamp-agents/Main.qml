@@ -2035,7 +2035,7 @@ Item {
         }
         var c = agentInfo && agentInfo.cage
         root.cageOpts = c ? { image: c.image, nix: !!c.nix, github: !!c.github, shared: !!c.shared, sealed: !!c.sealed } : { image: "", nix: false, github: false, shared: false, sealed: false }
-        cageDialog.open()
+        settingAt("cage")
     }
     // How fast its model wrote in its last turn (the agent's rate.go).
     function rateLabel(r) {
@@ -2116,7 +2116,7 @@ Item {
         var r = agentCall("agentGet", [agentOpen.address, "/v1/meshes"])
         root.machineMeshes = (r && r.meshes) ? r.meshes : []
         root.meshesPicked = (agentInfo && agentInfo.meshes) ? agentInfo.meshes.slice() : []
-        meshesDialog.open()
+        settingAt("meshes")
     }
     // Ticking a mesh on or off: the picked list in the machine's order. Pure.
     function meshesToggle(all, picked, m) {
@@ -2387,7 +2387,7 @@ Item {
     // connection. Only this session's; the others on the machine go on.
     function askRestart() { restartDialog.open() }
     // A fresh conversation (ADR-072), and whether other agents may ask for one.
-    function askFresh() { freshDialog.open() }
+    function askFresh() { settingAt("fresh") }
     function freshOpenSession() {
         if (!agentOpen) return false
         var r = agentCall("agentPost", [agentOpen.address, "/v1/sessions/" + agentOpen.session + "/new", ""])
@@ -2414,7 +2414,7 @@ Item {
     // Renamed — here, from the phone, or from another Basecamp: the copy kept
     // here, the queued messages, what was read and auto-play move with it,
     // and the session opens again under its new name.
-    function askRename() { renameField.text = agentOpen ? agentOpen.session : ""; renameDialog.open() }
+    function askRename() { renameField.text = agentOpen ? agentOpen.session : ""; settingAt("name") }
     function renameOpenSession(to) {
         to = String(to || "").trim()
         if (!agentOpen || to === "" || to === agentOpen.session) return false
@@ -2456,7 +2456,7 @@ Item {
             }
         }
         root.modelsSeen = out
-        modelDialog.open()
+        settingAt("model")
     }
     property bool gatewayOffered: false
     property bool gatewaySet: false
@@ -2548,7 +2548,7 @@ Item {
         if (!agentOpen) return
         rolesSkills.text = skillsText(agentInfo ? agentInfo.skills : [])
         rolesDuties.text = (agentInfo && agentInfo.responsibilities ? agentInfo.responsibilities : []).join("\n")
-        rolesDialog.open()
+        settingAt("skills")
     }
     function setRolesOpenSession(skillsTxt, dutiesTxt) {
         if (!agentOpen) return false
@@ -3348,7 +3348,9 @@ Item {
     readonly property var boardCardList: boardCards(meshHosts)
     readonly property var boardEdgeList: boardEdges(meshHosts)
     function askDelete() { deleteDialog.open() }
-    function dialogs() { return [usageDialog, voiceDialog, deleteDialog, renameDialog, modelDialog, rolesDialog, restartDialog, freshDialog, readingDialog, cageDialog] }
+    // The settings, open with one row's editor showing ("" for none).
+    function settingAt(r) { settingsDialog.row = r; if (!settingsDialog.visible) settingsDialog.open() }
+    function dialogs() { return [usageDialog, voiceDialog, deleteDialog, restartDialog, readingDialog, settingsDialog, filesDialog, cagedDialog] }
     function closeDialogs() { dialogs().forEach(function(d) { d.close() }) }
     function deleteDialogOpen() { return deleteDialog.visible }
     function deleteOpenSession() {
@@ -3861,224 +3863,11 @@ Item {
         }
     }
     Dialog {
-        id: renameDialog
-        modal: true
-        anchors.centerIn: parent
-        width: Math.min(root.sz(460), root.width - root.sz(40))
-        padding: root.sz(20)
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.6) }
-        background: Rectangle { color: cPanel; radius: root.sz(12); border.color: cPhosphor }
-        header: Item {}
-        footer: Item {}
-        onOpened: renameField.forceActiveFocus()
-        contentItem: ColumnLayout {
-            spacing: root.sz(14)
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: root.agentOpen ? "Rename session \"" + root.agentOpen.session + "\" on " + root.agentOpen.name : ""
-                color: cBone; font.family: "monospace"; font.pixelSize: root.fs(14)
-            }
-            TextField {
-                id: renameField; Layout.fillWidth: true; color: cBone; font.family: "monospace"
-                background: Rectangle { color: cPanel; border.color: renameField.activeFocus ? cPhosphor : cLine; radius: 6 }
-                onAccepted: if (root.renameOpenSession(text)) renameDialog.close()
-            }
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: "Letters, digits, dot, dash and underscore. Its history and what it is doing go with it."
-                color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                spacing: root.sz(20)
-                Lnk { text: "CANCEL"; base: cBone; font.pixelSize: root.fs(12); onClicked: renameDialog.close() }
-                Lnk { text: "RENAME"; base: cPhosphor; font.pixelSize: root.fs(12)
-                      onClicked: if (root.renameOpenSession(renameField.text)) renameDialog.close() }
-            }
-        }
-    }
-    Dialog {
-        id: modelDialog
-        modal: true
-        anchors.centerIn: parent
-        width: Math.min(root.sz(520), root.width - root.sz(40))
-        padding: root.sz(20)
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.6) }
-        background: Rectangle { color: cPanel; radius: root.sz(12); border.color: cSky }
-        header: Item {}
-        footer: Item {}
-        onOpened: modelField.forceActiveFocus()
-        contentItem: ColumnLayout {
-            spacing: root.sz(12)
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: root.agentOpen ? "Model for \"" + root.agentOpen.session + "\" on " + root.agentOpen.name : ""
-                color: cBone; font.family: "monospace"; font.pixelSize: root.fs(14)
-            }
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: "Now: " + (root.agentInfo && root.agentInfo.model ? root.agentInfo.model : "not known yet")
-                      + (root.agentInfo && root.agentInfo.model_setting ? ", chosen" : ", its machine's default")
-                color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
-            }
-            TextField {
-                id: modelField; objectName: "modelField"; Layout.fillWidth: true; color: cBone; font.family: "monospace"
-                background: Rectangle { color: cPanel; border.color: modelField.activeFocus ? cSky : cLine; radius: 6 }
-                onAccepted: if (root.setModelOpenSession(text)) modelDialog.close()
-            }
-            Flow {
-                Layout.fillWidth: true
-                spacing: root.sz(8)
-                Repeater {
-                    model: root.modelsSeen
-                    delegate: Text {
-                        id: mchip
-                        required property var modelData
-                        text: mchip.modelData
-                        color: cSky; font.family: "monospace"; font.pixelSize: root.fs(10)
-                        leftPadding: root.sz(10); rightPadding: root.sz(10); topPadding: root.sz(5); bottomPadding: root.sz(5)
-                        Rectangle { anchors.fill: parent; z: -1; radius: root.sz(10); color: "transparent"; border.color: cLine }
-                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: modelField.text = mchip.modelData }
-                    }
-                }
-            }
-            RowLayout {
-                visible: root.gatewayOffered
-                Layout.fillWidth: true
-                spacing: root.sz(12)
-                Lnk { visible: !root.gatewaySet; text: "CONNECT AI GATEWAY"; base: cSky; font.pixelSize: root.fs(11)
-                      onClicked: root.connectGateway() }
-                Lnk { text: "OPEN AI GATEWAY"; base: cAsh; font.pixelSize: root.fs(11)
-                      onClicked: root.openGateway() }
-                Lnk { text: "INSTALL IT"; base: cAsh; font.pixelSize: root.fs(11)
-                      onClicked: root.installGateway() }
-                Text {
-                    Layout.fillWidth: true; wrapMode: Text.Wrap
-                    text: root.gatewayNote || (root.gatewaySet ? (root.modelsSeen.some(function(m) { return m.indexOf("basecamp/") === 0 })
-                                                                    ? "basecamp/… models go through AI Gateway, on the route it picks; the cage never holds its token."
-                                                                    : "AI Gateway has no models yet: add a model source in it, then connect again.")
-                                               : "Run this session on models from AI Gateway.")
-                    color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
-                }
-            }
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: (root.agentInfo && root.agentInfo.harness === "pi"
-                       ? "As pi names it: provider/model, e.g. venice/claude-haiku-5-5."
-                       : "As Claude Code takes it: haiku, sonnet, opus, or a full model name.")
-                      + " It is stopped, and your next message carries on in the same conversation on the new model."
-                color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                spacing: root.sz(20)
-                Lnk { visible: !!(root.agentInfo && root.agentInfo.model_setting); text: "DEFAULT"; base: cAsh; font.pixelSize: root.fs(12)
-                      onClicked: if (root.setModelOpenSession("")) modelDialog.close() }
-                Lnk { text: "CANCEL"; base: cBone; font.pixelSize: root.fs(12); onClicked: modelDialog.close() }
-                Lnk { text: "SET"; base: cSky; font.pixelSize: root.fs(12)
-                      onClicked: if (root.setModelOpenSession(modelField.text)) modelDialog.close() }
-            }
-        }
-    }
-    Dialog {
-        id: rolesDialog
-        modal: true
-        anchors.centerIn: parent
-        width: Math.min(root.sz(620), root.width - root.sz(40))
-        padding: root.sz(20)
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.6) }
-        background: Rectangle { color: cPanel; radius: root.sz(12); border.color: cSky }
-        header: Item {}
-        footer: Item {}
-        onOpened: rolesSkills.forceActiveFocus()
-        contentItem: ColumnLayout {
-            spacing: root.sz(10)
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: root.agentOpen ? "What \"" + root.agentOpen.session + "\" on " + root.agentOpen.name + " is for" : ""
-                color: cBone; font.family: "monospace"; font.pixelSize: root.fs(14)
-            }
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: "GOOD AT — a line each: name: what it means #tags"
-                color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); font.letterSpacing: 1
-            }
-            TextArea {
-                id: rolesSkills; objectName: "rolesSkills"; Layout.fillWidth: true; Layout.preferredHeight: root.sz(110)
-                color: cBone; font.family: "monospace"; font.pixelSize: root.fs(12); wrapMode: TextEdit.Wrap
-                placeholderText: "Basecamp apps: QML views and core modules #basecamp #qml"
-                placeholderTextColor: cAsh
-                background: Rectangle { color: cPanel; border.color: rolesSkills.activeFocus ? cSky : cLine; radius: 6 }
-            }
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: "RESPONSIBLE FOR — what it may do without asking you, a line each"
-                color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); font.letterSpacing: 1
-            }
-            TextArea {
-                id: rolesDuties; objectName: "rolesDuties"; Layout.fillWidth: true; Layout.preferredHeight: root.sz(80)
-                color: cBone; font.family: "monospace"; font.pixelSize: root.fs(12); wrapMode: TextEdit.Wrap
-                placeholderText: "publishes to the LAN repos"
-                placeholderTextColor: cAsh
-                background: Rectangle { color: cPanel; border.color: rolesDuties.activeFocus ? cSky : cLine; radius: 6 }
-            }
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: "On its card for other agents to read: they ask the one whose skills fit. Only you set these; a session cannot set its own."
-                color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                spacing: root.sz(20)
-                Lnk { text: "CANCEL"; base: cBone; font.pixelSize: root.fs(12); onClicked: rolesDialog.close() }
-                Lnk { objectName: "rolesSave"; text: "SET"; base: cSky; font.pixelSize: root.fs(12)
-                      onClicked: if (root.setRolesOpenSession(rolesSkills.text, rolesDuties.text)) rolesDialog.close() }
-            }
-        }
-    }
-    Dialog {
-        id: meshesDialog
-        modal: true
-        anchors.centerIn: parent
-        width: Math.min(root.sz(460), root.width - root.sz(40))
-        padding: root.sz(20)
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.6) }
-        background: Rectangle { color: cPanel; radius: root.sz(12); border.color: cLine }
-        header: Item {}
-        footer: Item {}
-        contentItem: ColumnLayout {
-            spacing: root.sz(10)
-            Text { text: "MESHES · " + (root.agentOpen ? root.agentOpen.session : ""); color: cPhosphor
-                   font.family: "monospace"; font.pixelSize: root.fs(12); font.letterSpacing: 1.5 }
-            Text { Layout.fillWidth: true; wrapMode: Text.Wrap; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
-                   text: "From a mesh not ticked, this session does not exist: not listed, opened, asked or sent files. None ticked is every mesh." }
-            Repeater {
-                model: root.machineMeshes
-                delegate: Lnk {
-                    required property var modelData
-                    readonly property bool on: root.meshesPicked.indexOf(modelData) >= 0
-                    text: (on ? "[x] " : "[ ] ") + modelData; base: on ? cSky : cBone; font.pixelSize: root.fs(12)
-                    onClicked: root.meshesPicked = root.meshesToggle(root.machineMeshes, root.meshesPicked, modelData)
-                }
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                spacing: root.sz(20)
-                Lnk { text: "CANCEL"; base: cBone; font.pixelSize: root.fs(12); onClicked: meshesDialog.close() }
-                Lnk { text: "SAVE"; base: cPhosphor; font.pixelSize: root.fs(12); onClicked: if (root.saveMeshes()) meshesDialog.close() }
-            }
-        }
-    }
-    Dialog {
         id: filesDialog
         modal: true
         anchors.centerIn: parent
         width: Math.min(root.sz(560), root.width - root.sz(40))
-        height: Math.min(root.sz(620), root.height - root.sz(40))
+        height: Math.min(root.sz(600), root.height - root.sz(40))
         padding: root.sz(20)
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.6) }
@@ -4095,86 +3884,7 @@ Item {
                 spacing: root.sz(8)
                 Text { text: "FILES · " + (root.agentOpen ? root.agentOpen.session : ""); color: cPhosphor
                        font.family: "monospace"; font.pixelSize: root.fs(12); font.letterSpacing: 1.5 }
-                // Who asked and was refused: allow, or set it aside.
-                Text { visible: !!(root.agentInfo && root.agentInfo.file_requests && root.agentInfo.file_requests.length)
-                       text: "WANTS TO SEND FILES"; color: cAmber; font.family: "monospace"; font.pixelSize: root.fs(10) }
-                Repeater {
-                    model: root.agentInfo && root.agentInfo.file_requests ? root.agentInfo.file_requests : []
-                    delegate: RowLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Text { Layout.fillWidth: true; elide: Text.ElideRight; color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11)
-                               text: modelData.from + (modelData.name ? "  tried " + modelData.name : "") }
-                        Lnk { text: "allow"; base: cPhosphor; font.pixelSize: root.fs(10)
-                              onClicked: Qt.callLater(root.setAcceptFiles, root.filesAllow(root.agentInfo.accept_files_from, modelData.from)) }
-                        Lnk { text: "ignore"; base: cAsh; font.pixelSize: root.fs(10)
-                              onClicked: Qt.callLater(root.ignoreFileRequest, modelData.from) }
-                    }
-                }
-                // Who it takes files from: nobody until allowed.
-                Text { text: "TAKES FILES FROM"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); Layout.topMargin: root.sz(8) }
-                Text { visible: !(root.agentInfo && root.agentInfo.accept_files_from && root.agentInfo.accept_files_from.length)
-                       text: "nobody yet"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11) }
-                Repeater {
-                    model: root.agentInfo && root.agentInfo.accept_files_from ? root.agentInfo.accept_files_from : []
-                    delegate: RowLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Text { Layout.fillWidth: true; text: modelData; color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11) }
-                        Lnk { text: "×"; base: cRust; font.pixelSize: root.fs(12)
-                              onClicked: Qt.callLater(root.setAcceptFiles, root.filesDeny(root.agentInfo.accept_files_from, modelData)) }
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    TextField {
-                        id: filesAdd
-                        Layout.fillWidth: true
-                        placeholderText: "machine/session, or machine/ and a star for all of it"
-                        color: cBone; placeholderTextColor: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
-                        background: Rectangle { color: cVoid; radius: 6; border.color: filesAdd.activeFocus ? cPhosphor : cLine }
-                        onAccepted: addFiles.clicked()
-                    }
-                    Lnk { id: addFiles; text: "ADD"; base: root.filesValid(filesAdd.text) ? cPhosphor : cAsh; font.pixelSize: root.fs(10)
-                          onClicked: if (root.filesValid(filesAdd.text) && root.setAcceptFiles(root.filesAllow(root.agentInfo ? root.agentInfo.accept_files_from : [], filesAdd.text))) filesAdd.text = "" }
-                }
-                // A sealed session sends nothing itself: its outbox is carried out by its
-                // machine's agent, to a task's asker when the task ends, or here by hand.
-                Text { visible: !!(root.agentInfo && root.agentInfo.cage && root.agentInfo.cage.sealed)
-                       text: "OUTBOX — sent to a task's asker when the task ends; to send it all elsewhere:"
-                       Layout.fillWidth: true; wrapMode: Text.Wrap
-                       color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); Layout.topMargin: root.sz(8) }
-                RowLayout {
-                    visible: !!(root.agentInfo && root.agentInfo.cage && root.agentInfo.cage.sealed)
-                    Layout.fillWidth: true
-                    TextField {
-                        id: outboxTo
-                        Layout.fillWidth: true
-                        placeholderText: "machine/session"
-                        color: cBone; placeholderTextColor: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
-                        background: Rectangle { color: cVoid; radius: 6; border.color: outboxTo.activeFocus ? cPhosphor : cLine }
-                    }
-                    Lnk { text: "SEND"; base: root.filesValid(outboxTo.text) ? cPhosphor : cAsh; font.pixelSize: root.fs(10)
-                          onClicked: if (root.sendOutbox(outboxTo.text)) outboxTo.text = "" }
-                }
-                // What other agents sent it.
-                Text { text: "RECEIVED"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); Layout.topMargin: root.sz(8) }
-                Text { visible: root.droppedFiles.length === 0; text: "nothing yet"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11) }
-                Repeater {
-                    model: root.droppedFiles
-                    delegate: RowLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 0
-                            Text { Layout.fillWidth: true; elide: Text.ElideMiddle; text: modelData.name; color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11) }
-                            Text { Layout.fillWidth: true; elide: Text.ElideRight; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(9)
-                                   text: "from " + modelData.from + " · " + root.sizeLabel(modelData.size) + " · " + modelData.path }
-                        }
-                        Lnk { text: "delete"; base: cRust; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.removeDropped, modelData) }
-                    }
-                }
+                FilesEditor { Layout.fillWidth: true }
                 RowLayout {
                     Layout.alignment: Qt.AlignRight
                     Layout.topMargin: root.sz(10)
@@ -4229,13 +3939,332 @@ Item {
             }
         }
     }
+    // Every setting of the open session in one place, in four groups; each
+    // row says what it is now and opens the way to change it.
+    // Every setting of the open session in one place, in four groups. A row
+    // says what it is now; clicked, its editor opens under it, one at a time
+    // (the owner, 2026-12-20: a dialog over the settings for each one was a
+    // window too many). Only delete still asks in a dialog of its own.
+    Dialog {
+        id: settingsDialog
+        objectName: "settingsDialog"
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(root.sz(660), root.width - root.sz(40))
+        height: Math.min(root.sz(720), root.height - root.sz(40))
+        padding: root.sz(20)
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.6) }
+        background: Rectangle { color: cPanel; radius: root.sz(12); border.color: cLine }
+        header: Item {}
+        footer: Item {}
+        // The row whose editor is open, "" for none.
+        property string row: ""
+        onClosed: row = ""
+        // A row clicked: its editor closes if open, or is made ready and opens.
+        function toggle(r, ready) { if (row === r) row = ""; else Qt.callLater(ready || function() { root.settingAt(r) }) }
+        readonly property var info: root.agentInfo
+        contentItem: ScrollView {
+            clip: true
+            contentWidth: availableWidth
+            ColumnLayout {
+                width: parent ? parent.width - root.sz(18) : 0
+                spacing: root.sz(6)
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text { text: "SETTINGS · " + (root.agentOpen ? root.agentOpen.session : ""); color: cPhosphor; font.family: "monospace"; font.pixelSize: root.fs(12); font.letterSpacing: 1.5; Layout.fillWidth: true }
+                    Lnk { text: "close"; base: cAsh; onClicked: settingsDialog.close() }
+                }
+                SettingsHead { text: "HOW IT WORKS" }
+                SettingRow { visible: !(settingsDialog.info && settingsDialog.info.caps && !settingsDialog.info.caps.approve)
+                             readonly property bool on: !!(settingsDialog.info && settingsDialog.info.auto_approve)
+                             label: "approvals"; value: on ? "auto-approve: runs tools without asking" : "asks first"; tint: on ? cAmber : cBone
+                             toggle: true; onActivate: root.setAutoApprove(!on) }
+                SettingRow { visible: root.whileWorkingNow !== ""; name: "whileWorking"
+                             label: "a message while it works"; value: root.whileWorkingNow === "queue" ? "queues after its turn" : "steers, at its next step"
+                             tint: root.whileWorkingNow === "queue" ? cAmber : cBone; toggle: true; onActivate: Qt.callLater(root.switchWhileWorking) }
+                SettingRow { readonly property bool on: root.autoPlayOn(root.agentOpen)
+                             label: "read replies aloud"; value: on ? "on" : "off"; toggle: true; onActivate: root.setAutoPlay(root.agentOpen, !on) }
+                SettingsHead { text: "WHAT IT IS" }
+                SettingRow { key: "name"; label: "name"; value: root.agentOpen ? root.agentOpen.session : ""
+                             onActivate: settingsDialog.toggle(key, root.askRename) }
+                SettingEditor { row: "name"
+                    TextField {
+                        id: renameField; Layout.fillWidth: true; color: cBone; font.family: "monospace"
+                        background: Rectangle { color: cPanel; border.color: renameField.activeFocus ? cPhosphor : cLine; radius: 6 }
+                        onAccepted: if (root.renameOpenSession(text)) settingsDialog.close()
+                    }
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: "Letters, digits, dot, dash and underscore. Its history and what it is doing go with it."
+                        color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                    }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignRight
+                        spacing: root.sz(20)
+                        Lnk { text: "RENAME"; base: cPhosphor; font.pixelSize: root.fs(12)
+                              onClicked: if (root.renameOpenSession(renameField.text)) settingsDialog.close() }
+                    }
+                }
+                SettingRow { key: "model"; name: "modelLink"; label: "model"
+                             value: settingsDialog.info && settingsDialog.info.model_setting ? root.shortModel(settingsDialog.info.model_setting) + " (chosen)"
+                                  : "machine's default" + (settingsDialog.info && settingsDialog.info.model ? " (" + root.shortModel(settingsDialog.info.model) + ")" : "")
+                             onActivate: settingsDialog.toggle(key, root.askModel) }
+                SettingEditor { row: "model"
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: "Now: " + (root.agentInfo && root.agentInfo.model ? root.agentInfo.model : "not known yet")
+                              + (root.agentInfo && root.agentInfo.model_setting ? ", chosen" : ", its machine's default")
+                        color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                    }
+                    TextField {
+                        id: modelField; objectName: "modelField"; Layout.fillWidth: true; color: cBone; font.family: "monospace"
+                        background: Rectangle { color: cPanel; border.color: modelField.activeFocus ? cSky : cLine; radius: 6 }
+                        onAccepted: if (root.setModelOpenSession(text)) settingsDialog.row = ""
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: root.sz(8)
+                        Repeater {
+                            model: root.modelsSeen
+                            delegate: Text {
+                                id: mchip
+                                required property var modelData
+                                text: mchip.modelData
+                                color: cSky; font.family: "monospace"; font.pixelSize: root.fs(10)
+                                leftPadding: root.sz(10); rightPadding: root.sz(10); topPadding: root.sz(5); bottomPadding: root.sz(5)
+                                Rectangle { anchors.fill: parent; z: -1; radius: root.sz(10); color: "transparent"; border.color: cLine }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: modelField.text = mchip.modelData }
+                            }
+                        }
+                    }
+                    RowLayout {
+                        visible: root.gatewayOffered
+                        Layout.fillWidth: true
+                        spacing: root.sz(12)
+                        Lnk { visible: !root.gatewaySet; text: "CONNECT AI GATEWAY"; base: cSky; font.pixelSize: root.fs(11)
+                              onClicked: root.connectGateway() }
+                        Lnk { text: "OPEN AI GATEWAY"; base: cAsh; font.pixelSize: root.fs(11)
+                              onClicked: root.openGateway() }
+                        Lnk { text: "INSTALL IT"; base: cAsh; font.pixelSize: root.fs(11)
+                              onClicked: root.installGateway() }
+                        Text {
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            text: root.gatewayNote || (root.gatewaySet ? (root.modelsSeen.some(function(m) { return m.indexOf("basecamp/") === 0 })
+                                                                            ? "basecamp/… models go through AI Gateway, on the route it picks; the cage never holds its token."
+                                                                            : "AI Gateway has no models yet: add a model source in it, then connect again.")
+                                                       : "Run this session on models from AI Gateway.")
+                            color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: (root.agentInfo && root.agentInfo.harness === "pi"
+                               ? "As pi names it: provider/model, e.g. venice/claude-haiku-5-5."
+                               : "As Claude Code takes it: haiku, sonnet, opus, or a full model name.")
+                              + " It is stopped, and your next message carries on in the same conversation on the new model."
+                        color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                    }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignRight
+                        spacing: root.sz(20)
+                        Lnk { visible: !!(root.agentInfo && root.agentInfo.model_setting); text: "DEFAULT"; base: cAsh; font.pixelSize: root.fs(12)
+                              onClicked: if (root.setModelOpenSession("")) settingsDialog.row = "" }
+                        Lnk { text: "SET"; base: cSky; font.pixelSize: root.fs(12)
+                              onClicked: if (root.setModelOpenSession(modelField.text)) settingsDialog.row = "" }
+                    }
+                }
+                SettingRow { key: "skills"; name: "rolesLink"; label: "skills"
+                             readonly property int n: settingsDialog.info ? (settingsDialog.info.skills || []).length : 0
+                             value: n === 0 ? "not said" : (settingsDialog.info.skills || []).map(function(x) { return x.name }).join(", ")
+                             onActivate: settingsDialog.toggle(key, root.askRoles) }
+                SettingEditor { row: "skills"
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: "GOOD AT — a line each: name: what it means #tags"
+                        color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); font.letterSpacing: 1
+                    }
+                    TextArea {
+                        id: rolesSkills; objectName: "rolesSkills"; Layout.fillWidth: true; Layout.preferredHeight: root.sz(110)
+                        color: cBone; font.family: "monospace"; font.pixelSize: root.fs(12); wrapMode: TextEdit.Wrap
+                        placeholderText: "Basecamp apps: QML views and core modules #basecamp #qml"
+                        placeholderTextColor: cAsh
+                        background: Rectangle { color: cPanel; border.color: rolesSkills.activeFocus ? cSky : cLine; radius: 6 }
+                    }
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: "RESPONSIBLE FOR — what it may do without asking you, a line each"
+                        color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); font.letterSpacing: 1
+                    }
+                    TextArea {
+                        id: rolesDuties; objectName: "rolesDuties"; Layout.fillWidth: true; Layout.preferredHeight: root.sz(80)
+                        color: cBone; font.family: "monospace"; font.pixelSize: root.fs(12); wrapMode: TextEdit.Wrap
+                        placeholderText: "publishes to the LAN repos"
+                        placeholderTextColor: cAsh
+                        background: Rectangle { color: cPanel; border.color: rolesDuties.activeFocus ? cSky : cLine; radius: 6 }
+                    }
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: "On its card for other agents to read: they ask the one whose skills fit. Only you set these; a session cannot set its own."
+                        color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                    }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignRight
+                        spacing: root.sz(20)
+                        Lnk { objectName: "rolesSave"; text: "SET"; base: cSky; font.pixelSize: root.fs(12)
+                              onClicked: if (root.setRolesOpenSession(rolesSkills.text, rolesDuties.text)) settingsDialog.row = "" }
+                    }
+                }
+                SettingsHead { text: "WHO REACHES IT" }
+                SettingRow { key: "meshes"; name: "meshesLink"; label: "meshes"
+                             value: settingsDialog.info && (settingsDialog.info.meshes || []).length ? "only " + settingsDialog.info.meshes.join(", ") : "every mesh of its machine"
+                             onActivate: settingsDialog.toggle(key, root.openMeshes) }
+                SettingEditor { row: "meshes"
+                    Text { Layout.fillWidth: true; wrapMode: Text.Wrap; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                    text: "From a mesh not ticked, this session does not exist: not listed, opened, asked or sent files. None ticked is every mesh." }
+                    Repeater {
+                        model: root.machineMeshes
+                        delegate: Lnk {
+                            required property var modelData
+                            readonly property bool on: root.meshesPicked.indexOf(modelData) >= 0
+                            text: (on ? "[x] " : "[ ] ") + modelData; base: on ? cSky : cBone; font.pixelSize: root.fs(12)
+                            onClicked: root.meshesPicked = root.meshesToggle(root.machineMeshes, root.meshesPicked, modelData)
+                }
+                  }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignRight
+                        spacing: root.sz(20)
+                        Lnk { text: "SAVE"; base: cPhosphor; font.pixelSize: root.fs(12); onClicked: if (root.saveMeshes()) settingsDialog.row = "" }
+                    }
+                }
+                SettingRow { key: "cage"; name: "cageLink"; label: "cage"
+                             value: settingsDialog.info && settingsDialog.info.cage ? "caged: " + root.cageWords(settingsDialog.info.cage) : "not caged"
+                             tint: settingsDialog.info && settingsDialog.info.cage ? cViolet : cBone
+                             onActivate: settingsDialog.toggle(key, root.askCage) }
+                SettingEditor { row: "cage"
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: root.cageStatus === null ? "This machine's agent has no podman, or is too old to cage sessions."
+                            : root.cageNote(root.cageStatus) + " Its process is stopped and the conversation carries on in the cage with the next message"
+                              + (!!(root.agentInfo && root.agentInfo.cage) ? "; a cage changed or left is deleted, with what was installed in it." : ".")
+                        color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                    }
+                    CageOptions { forSession: true; visible: root.cageStatus !== null; Layout.fillWidth: true }
+                    // Its cage's memory and CPUs, set on the cage that exists: not made
+                    // again, so what was installed in it stays (a nix, a toolchain).
+                    ColumnLayout {
+                        objectName: "cageLimits"
+                        visible: !!(root.agentInfo && root.agentInfo.cage)
+                        Layout.fillWidth: true
+                        spacing: root.sz(6)
+                        Text {
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            text: "RESOURCES — set on its cage as it is, nothing reinstalled. Empty is the machine's ("
+                                  + (root.agentInfo && root.agentInfo.cage ? (root.agentInfo.cage.machine_memory || "no limit") + ", "
+                                     + (root.agentInfo.cage.machine_cpus || "all") + " CPUs" : "") + ")."
+                            color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10)
+                        }
+                        RowLayout {
+                            spacing: root.sz(8)
+                            Text { text: "memory"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                            TextField {
+                                id: limitMemory; objectName: "limitMemory"; Layout.preferredWidth: root.sz(90)
+                                text: root.agentInfo && root.agentInfo.cage ? (root.agentInfo.cage.memory || "") : ""
+                                placeholderText: "e.g. 16g"; placeholderTextColor: cAsh; color: cBone; font.family: "monospace"
+                                background: Rectangle { color: cPanel; border.color: limitMemory.activeFocus ? cPhosphor : cLine; radius: 6 }
+                            }
+                            Text { text: "CPUs"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                            TextField {
+                                id: limitCpus; objectName: "limitCpus"; Layout.preferredWidth: root.sz(60)
+                                text: root.agentInfo && root.agentInfo.cage ? (root.agentInfo.cage.cpus || "") : ""
+                                placeholderText: "e.g. 8"; placeholderTextColor: cAsh; color: cBone; font.family: "monospace"
+                                background: Rectangle { color: cPanel; border.color: limitCpus.activeFocus ? cPhosphor : cLine; radius: 6 }
+                            }
+                            Lnk { text: "SET"; base: cPhosphor; font.pixelSize: root.fs(11)
+                                  onClicked: root.setCageLimits(limitMemory.text, limitCpus.text) }
+                        }
+                    }
+                    Text {
+                        visible: root.agentWorking
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: "It is working: move it once it is idle."
+                        color: cAmber; font.family: "monospace"; font.pixelSize: root.fs(11)
+                    }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignRight
+                        spacing: root.sz(20)
+                        Lnk { visible: !!(root.agentInfo && root.agentInfo.cage); text: "TAKE OUT"; base: cRust; font.pixelSize: root.fs(12)
+                              onClicked: if (root.cageOpenSession(false)) settingsDialog.row = "" }
+                        Lnk { visible: root.cageStatus !== null; text: !!(root.agentInfo && root.agentInfo.cage) ? "CHANGE" : "MOVE INTO THE CAGE"; base: cPhosphor; font.pixelSize: root.fs(12)
+                              onClicked: if (root.cageOpenSession(true)) settingsDialog.row = "" }
+                    }
+                }
+                SettingRow { key: "caged"; name: "acceptCagedLink"; label: "tasks from caged agents"
+                             readonly property int held: settingsDialog.info && settingsDialog.info.task_requests ? settingsDialog.info.task_requests.length : 0
+                             readonly property int named: settingsDialog.info && settingsDialog.info.accept_caged_from ? settingsDialog.info.accept_caged_from.length : 0
+                             value: (settingsDialog.info && settingsDialog.info.accept_caged ? "from every cage" : named > 0 ? "from " + named + " by name" : "none")
+                                    + (held > 0 ? " · " + held + " asking" : "")
+                             tint: held > 0 ? cAmber : cBone
+                             onActivate: settingsDialog.toggle(key) }
+                SettingEditor { row: "caged"; CagedEditor { Layout.fillWidth: true } }
+                SettingRow { key: "files"; label: "files from other agents"
+                             readonly property int from: settingsDialog.info && settingsDialog.info.accept_files_from ? settingsDialog.info.accept_files_from.length : 0
+                             readonly property int asking: settingsDialog.info && settingsDialog.info.file_requests ? settingsDialog.info.file_requests.length : 0
+                             value: (from > 0 ? "from " + from : "none allowed") + (asking > 0 ? " · " + asking + " asking" : "")
+                             tint: asking > 0 ? cAmber : cBone
+                             onActivate: settingsDialog.toggle(key, function() { root.loadDropped(); root.settingAt("files") }) }
+                SettingEditor { row: "files"; FilesEditor { Layout.fillWidth: true } }
+                // The careful ones, last and apart.
+                Rectangle { Layout.fillWidth: true; Layout.topMargin: root.sz(14); height: 1; color: cRust; opacity: 0.6 }
+                SettingsHead { text: "CAREFUL"; color: cRust }
+                SettingRow { key: "fresh"; name: "newConversationLink"; label: "new conversation"; value: "start over: forgets this conversation's context"
+                             onActivate: settingsDialog.toggle(key) }
+                SettingEditor { row: "fresh"
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: "A new conversation: none of its earlier context. Its name, model, settings and role stay, and the old conversation stays in its history."
+                              + (!!(root.agentInfo && root.agentInfo.cage) ? " Its working folder is cleared, moved aside for 30 days, but for dot-files, AGENTS.md and what .keep lists; what is installed in its cage stays."
+                                                   : " Its folder is not touched.")
+                        color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                    }
+                    CheckBox {
+                        objectName: "freshByAgentsBox"
+                        checked: !!(root.agentInfo && root.agentInfo.fresh_by_agents)
+                        text: "Other agents may start it fresh with a task they send. Off, only you can."
+                        onToggled: if (!root.setFreshByAgents(checked)) checked = !checked
+                    }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignRight
+                        spacing: root.sz(20)
+                        Lnk { objectName: "freshConfirm"; text: "START FRESH"; base: cRust; font.pixelSize: root.fs(12)
+                              onClicked: if (root.freshOpenSession()) settingsDialog.close() }
+                    }
+                }
+                SettingRow { key: "restart"; label: "restart"; value: "stop its process and resume the conversation"
+                             onActivate: settingsDialog.toggle(key) }
+                SettingEditor { row: "restart"
+                    Text {
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            text: "Ends its process — what it is doing now is lost — and starts it again on the same conversation."
+                            color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                    }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignRight
+                        Lnk { text: "RESTART"; base: cRust; font.pixelSize: root.fs(12)
+                              onClicked: if (root.restartOpenSession()) settingsDialog.close() }
+                    }
+                }
+                SettingRow { label: "delete"; value: "remove the session"; tint: cRust; onActivate: { settingsDialog.close(); Qt.callLater(root.askDelete) } }
+            }
+        }
+    }
     Dialog {
         id: cagedDialog
         objectName: "cagedDialog"
         modal: true
         anchors.centerIn: parent
         width: Math.min(root.sz(560), root.width - root.sz(40))
-        height: Math.min(root.sz(560), root.height - root.sz(40))
+        height: Math.min(root.sz(600), root.height - root.sz(40))
         padding: root.sz(20)
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.6) }
@@ -4246,110 +4275,18 @@ Item {
             clip: true
             contentWidth: availableWidth
             ColumnLayout {
+                // Clear of the scroll bar, which sits over the right edge and took
+                // the clicks meant for the × beside each sender.
                 width: parent.width - root.sz(18)
                 spacing: root.sz(8)
                 Text { text: "CAGED TASKS · " + (root.agentOpen ? root.agentOpen.session : ""); color: cPhosphor
                        font.family: "monospace"; font.pixelSize: root.fs(12); font.letterSpacing: 1.5 }
-                // Tasks held from cages it does not take tasks from yet (ADR-070).
-                Text { visible: root.cagedAsks(root.agentInfo).length > 0
-                       text: "WANTS TO GIVE IT A TASK"; color: cAmber; font.family: "monospace"; font.pixelSize: root.fs(10) }
-                Repeater {
-                    model: root.cagedAsks(root.agentInfo)
-                    delegate: RowLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Text { Layout.fillWidth: true; elide: Text.ElideRight; color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11)
-                               text: modelData.from + "  " + modelData.titles.join(" · ") }
-                        Lnk { text: "allow"; base: cPhosphor; font.pixelSize: root.fs(10)
-                              onClicked: Qt.callLater(root.setAcceptCagedFrom, root.filesAllow(root.agentInfo.accept_caged_from, modelData.from)) }
-                        Lnk { text: "decline"; base: cRust; font.pixelSize: root.fs(10)
-                              onClicked: Qt.callLater(root.declineTasksFrom, modelData.from) }
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.topMargin: root.sz(8)
-                    readonly property bool on: !!(root.agentInfo && root.agentInfo.accept_caged)
-                    Text { Layout.fillWidth: true; wrapMode: Text.Wrap; font.family: "monospace"; font.pixelSize: root.fs(10)
-                           color: parent.on ? cViolet : cAsh
-                           text: parent.on ? "FROM EVERY CAGED AGENT — on: any cage on the mesh may give it tasks"
-                                           : "FROM EVERY CAGED AGENT — off: only those below" }
-                    Lnk { text: parent.on ? "turn off" : "turn on"; base: parent.on ? cRust : cViolet; font.pixelSize: root.fs(10)
-                          onClicked: Qt.callLater(root.setAcceptCaged, !parent.on) }
-                }
-                Text { text: "TAKES TASKS FROM"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); Layout.topMargin: root.sz(8) }
-                Text { visible: !(root.agentInfo && root.agentInfo.accept_caged_from && root.agentInfo.accept_caged_from.length)
-                       text: "no cage by name"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11) }
-                Repeater {
-                    model: root.agentInfo && root.agentInfo.accept_caged_from ? root.agentInfo.accept_caged_from : []
-                    delegate: RowLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Text { Layout.fillWidth: true; text: modelData; color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11) }
-                        Lnk { text: "×"; base: cRust; font.pixelSize: root.fs(12)
-                              onClicked: Qt.callLater(root.setAcceptCagedFrom, root.filesDeny(root.agentInfo.accept_caged_from, modelData)) }
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    TextField {
-                        id: cagedAdd
-                        Layout.fillWidth: true
-                        placeholderText: "machine/session, or machine/ and a star for all of it"
-                        color: cBone; placeholderTextColor: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
-                        background: Rectangle { color: cVoid; radius: 6; border.color: cagedAdd.activeFocus ? cPhosphor : cLine }
-                        onAccepted: addCaged.clicked()
-                    }
-                    Lnk { id: addCaged; text: "ADD"; base: root.filesValid(cagedAdd.text) ? cPhosphor : cAsh; font.pixelSize: root.fs(10)
-                          onClicked: if (root.filesValid(cagedAdd.text) && root.setAcceptCagedFrom(root.filesAllow(root.agentInfo ? root.agentInfo.accept_caged_from : [], cagedAdd.text))) cagedAdd.text = "" }
-                }
+                CagedEditor { Layout.fillWidth: true }
                 RowLayout {
                     Layout.alignment: Qt.AlignRight
                     Layout.topMargin: root.sz(10)
                     Lnk { text: "CLOSE"; base: cBone; font.pixelSize: root.fs(12); onClicked: cagedDialog.close() }
                 }
-            }
-        }
-    }
-    Dialog {
-        id: freshDialog
-        objectName: "freshDialog"
-        modal: true
-        anchors.centerIn: parent
-        width: Math.min(root.sz(520), root.width - root.sz(40))
-        padding: root.sz(20)
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.6) }
-        background: Rectangle { color: cPanel; radius: root.sz(12); border.color: cRust }
-        header: Item {}
-        footer: Item {}
-        readonly property bool caged: !!(root.agentInfo && root.agentInfo.cage)
-        contentItem: ColumnLayout {
-            spacing: root.sz(14)
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: root.agentOpen ? "Start \"" + root.agentOpen.session + "\" on " + root.agentOpen.name + " fresh?" : ""
-                color: cBone; font.family: "monospace"; font.pixelSize: root.fs(14)
-            }
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: "A new conversation: none of its earlier context. Its name, model, settings and role stay, and the old conversation stays in its history."
-                      + (freshDialog.caged ? " Its working folder is cleared, moved aside for 30 days, but for dot-files, AGENTS.md and what .keep lists; what is installed in its cage stays."
-                                           : " Its folder is not touched.")
-                color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
-            }
-            CheckBox {
-                objectName: "freshByAgentsBox"
-                checked: !!(root.agentInfo && root.agentInfo.fresh_by_agents)
-                text: "Other agents may start it fresh with a task they send. Off, only you can."
-                onToggled: if (!root.setFreshByAgents(checked)) checked = !checked
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                spacing: root.sz(20)
-                Lnk { text: "CANCEL"; base: cBone; font.pixelSize: root.fs(12); onClicked: freshDialog.close() }
-                Lnk { objectName: "freshConfirm"; text: "START FRESH"; base: cRust; font.pixelSize: root.fs(12)
-                      onClicked: if (root.freshOpenSession()) freshDialog.close() }
             }
         }
     }
@@ -4382,85 +4319,6 @@ Item {
                 Lnk { text: "CANCEL"; base: cBone; font.pixelSize: root.fs(12); onClicked: restartDialog.close() }
                 Lnk { text: "RESTART"; base: cRust; font.pixelSize: root.fs(12)
                       onClicked: if (root.restartOpenSession()) restartDialog.close() }
-            }
-        }
-    }
-    Dialog {
-        id: cageDialog
-        modal: true
-        anchors.centerIn: parent
-        width: Math.min(root.sz(560), root.width - root.sz(40))
-        padding: root.sz(20)
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.6) }
-        background: Rectangle { color: cPanel; radius: root.sz(12); border.color: cPhosphor }
-        header: Item {}
-        footer: Item {}
-        contentItem: ColumnLayout {
-            spacing: root.sz(14)
-            readonly property bool caged: !!(root.agentInfo && root.agentInfo.cage)
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: root.agentOpen ? (parent.caged ? "Session \"" + root.agentOpen.session + "\" is in a cage (" + root.cageWords(root.agentInfo.cage) + ")"
-                                                     : "Move session \"" + root.agentOpen.session + "\" on " + root.agentOpen.name + " into a cage?") : ""
-                color: cBone; font.family: "monospace"; font.pixelSize: root.fs(14)
-            }
-            Text {
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: root.cageStatus === null ? "This machine's agent has no podman, or is too old to cage sessions."
-                    : root.cageNote(root.cageStatus) + " Its process is stopped and the conversation carries on in the cage with the next message"
-                      + (parent.caged ? "; a cage changed or left is deleted, with what was installed in it." : ".")
-                color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
-            }
-            CageOptions { forSession: true; visible: root.cageStatus !== null; Layout.fillWidth: true }
-            // Its cage's memory and CPUs, set on the cage that exists: not made
-            // again, so what was installed in it stays (a nix, a toolchain).
-            ColumnLayout {
-                objectName: "cageLimits"
-                visible: !!(root.agentInfo && root.agentInfo.cage)
-                Layout.fillWidth: true
-                spacing: root.sz(6)
-                Text {
-                    Layout.fillWidth: true; wrapMode: Text.Wrap
-                    text: "RESOURCES — set on its cage as it is, nothing reinstalled. Empty is the machine's ("
-                          + (root.agentInfo && root.agentInfo.cage ? (root.agentInfo.cage.machine_memory || "no limit") + ", "
-                             + (root.agentInfo.cage.machine_cpus || "all") + " CPUs" : "") + ")."
-                    color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10)
-                }
-                RowLayout {
-                    spacing: root.sz(8)
-                    Text { text: "memory"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
-                    TextField {
-                        id: limitMemory; objectName: "limitMemory"; Layout.preferredWidth: root.sz(90)
-                        text: root.agentInfo && root.agentInfo.cage ? (root.agentInfo.cage.memory || "") : ""
-                        placeholderText: "e.g. 16g"; placeholderTextColor: cAsh; color: cBone; font.family: "monospace"
-                        background: Rectangle { color: cPanel; border.color: limitMemory.activeFocus ? cPhosphor : cLine; radius: 6 }
-                    }
-                    Text { text: "CPUs"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
-                    TextField {
-                        id: limitCpus; objectName: "limitCpus"; Layout.preferredWidth: root.sz(60)
-                        text: root.agentInfo && root.agentInfo.cage ? (root.agentInfo.cage.cpus || "") : ""
-                        placeholderText: "e.g. 8"; placeholderTextColor: cAsh; color: cBone; font.family: "monospace"
-                        background: Rectangle { color: cPanel; border.color: limitCpus.activeFocus ? cPhosphor : cLine; radius: 6 }
-                    }
-                    Lnk { text: "SET"; base: cPhosphor; font.pixelSize: root.fs(11)
-                          onClicked: root.setCageLimits(limitMemory.text, limitCpus.text) }
-                }
-            }
-            Text {
-                visible: root.agentWorking
-                Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: "It is working: move it once it is idle."
-                color: cAmber; font.family: "monospace"; font.pixelSize: root.fs(11)
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                spacing: root.sz(20)
-                Lnk { text: "CANCEL"; base: cBone; font.pixelSize: root.fs(12); onClicked: cageDialog.close() }
-                Lnk { visible: parent.parent.caged; text: "TAKE OUT"; base: cRust; font.pixelSize: root.fs(12)
-                      onClicked: if (root.cageOpenSession(false)) cageDialog.close() }
-                Lnk { visible: root.cageStatus !== null; text: parent.parent.caged ? "CHANGE" : "MOVE INTO THE CAGE"; base: cPhosphor; font.pixelSize: root.fs(12)
-                      onClicked: if (root.cageOpenSession(true)) cageDialog.close() }
             }
         }
     }
@@ -4765,6 +4623,197 @@ Item {
         acceptedButtons: Qt.NoButton
         hoverEnabled: true
         cursorShape: parent.linkAt(mouseX, mouseY) !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+    }
+
+    // A setting's state, outlined in its colour (the CAGED card's style).
+    component StateBadge: Text {
+        id: sbadge
+        signal clicked()
+        property color tint: cBone
+        color: tint
+        font.family: "monospace"; font.pixelSize: root.fs(9); font.letterSpacing: 1
+        leftPadding: root.sz(6); rightPadding: root.sz(6); topPadding: root.sz(2); bottomPadding: root.sz(2)
+        Rectangle { anchors.fill: parent; z: -1; radius: root.sz(4); color: "transparent"; border.color: sbadge.tint }
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: sbadge.clicked() }
+    }
+    // A row of the settings: what it is and what it is now. A switch flips
+    // when clicked; any other row opens its editor under it.
+    component SettingRow: RowLayout {
+        id: srow2
+        signal activate()
+        property string label: ""
+        property string value: ""
+        property string name: ""
+        property string key: ""
+        property bool toggle: false
+        property color tint: cBone
+        Layout.fillWidth: true
+        spacing: root.sz(12)
+        Text { text: srow2.label; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11); Layout.preferredWidth: root.sz(230) }
+        Lnk { objectName: srow2.name; base: srow2.tint; font.pixelSize: root.fs(11)
+              text: srow2.value + (srow2.toggle ? "  ⇄" : srow2.key !== "" && settingsDialog.row === srow2.key ? "  ⌄" : "  ›")
+              Layout.fillWidth: true; elide: Text.ElideRight; onClicked: srow2.activate() }
+    }
+    // A row's editor, under it, outlined; shown while it is the open row.
+    component SettingEditor: Rectangle {
+        id: sed
+        property string row: ""
+        default property alias content: sedCol.data
+        visible: settingsDialog.row === row
+        Layout.fillWidth: true
+        Layout.bottomMargin: root.sz(8)
+        implicitHeight: sedCol.implicitHeight + root.sz(28)
+        color: "transparent"; border.color: cLine; radius: root.sz(6)
+        ColumnLayout { id: sedCol; anchors.fill: parent; anchors.margins: root.sz(14); spacing: root.sz(10) }
+    }
+    // Who may send it files, who asked, and what came: in its dialog (the
+    // header's "files") and under its row in the settings.
+    component FilesEditor: ColumnLayout {
+        spacing: root.sz(8)
+        // Who asked and was refused: allow, or set it aside.
+        Text { visible: !!(root.agentInfo && root.agentInfo.file_requests && root.agentInfo.file_requests.length)
+               text: "WANTS TO SEND FILES"; color: cAmber; font.family: "monospace"; font.pixelSize: root.fs(10) }
+        Repeater {
+            model: root.agentInfo && root.agentInfo.file_requests ? root.agentInfo.file_requests : []
+            delegate: RowLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                Text { Layout.fillWidth: true; elide: Text.ElideRight; color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11)
+                       text: modelData.from + (modelData.name ? "  tried " + modelData.name : "") }
+                Lnk { text: "allow"; base: cPhosphor; font.pixelSize: root.fs(10)
+                      onClicked: Qt.callLater(root.setAcceptFiles, root.filesAllow(root.agentInfo.accept_files_from, modelData.from)) }
+                Lnk { text: "ignore"; base: cAsh; font.pixelSize: root.fs(10)
+                      onClicked: Qt.callLater(root.ignoreFileRequest, modelData.from) }
+            }
+        }
+        // Who it takes files from: nobody until allowed.
+        Text { text: "TAKES FILES FROM"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); Layout.topMargin: root.sz(8) }
+        Text { visible: !(root.agentInfo && root.agentInfo.accept_files_from && root.agentInfo.accept_files_from.length)
+               text: "nobody yet"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11) }
+        Repeater {
+            model: root.agentInfo && root.agentInfo.accept_files_from ? root.agentInfo.accept_files_from : []
+            delegate: RowLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                Text { Layout.fillWidth: true; text: modelData; color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11) }
+                Lnk { text: "×"; base: cRust; font.pixelSize: root.fs(12)
+                      onClicked: Qt.callLater(root.setAcceptFiles, root.filesDeny(root.agentInfo.accept_files_from, modelData)) }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            TextField {
+                id: filesAdd
+                Layout.fillWidth: true
+                placeholderText: "machine/session, or machine/ and a star for all of it"
+                color: cBone; placeholderTextColor: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                background: Rectangle { color: cVoid; radius: 6; border.color: filesAdd.activeFocus ? cPhosphor : cLine }
+                onAccepted: addFiles.clicked()
+            }
+            Lnk { id: addFiles; text: "ADD"; base: root.filesValid(filesAdd.text) ? cPhosphor : cAsh; font.pixelSize: root.fs(10)
+                  onClicked: if (root.filesValid(filesAdd.text) && root.setAcceptFiles(root.filesAllow(root.agentInfo ? root.agentInfo.accept_files_from : [], filesAdd.text))) filesAdd.text = "" }
+        }
+        // A sealed session sends nothing itself: its outbox is carried out by its
+        // machine's agent, to a task's asker when the task ends, or here by hand.
+        Text { visible: !!(root.agentInfo && root.agentInfo.cage && root.agentInfo.cage.sealed)
+               text: "OUTBOX — sent to a task's asker when the task ends; to send it all elsewhere:"
+               Layout.fillWidth: true; wrapMode: Text.Wrap
+               color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); Layout.topMargin: root.sz(8) }
+        RowLayout {
+            visible: !!(root.agentInfo && root.agentInfo.cage && root.agentInfo.cage.sealed)
+            Layout.fillWidth: true
+            TextField {
+                id: outboxTo
+                Layout.fillWidth: true
+                placeholderText: "machine/session"
+                color: cBone; placeholderTextColor: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                background: Rectangle { color: cVoid; radius: 6; border.color: outboxTo.activeFocus ? cPhosphor : cLine }
+            }
+            Lnk { text: "SEND"; base: root.filesValid(outboxTo.text) ? cPhosphor : cAsh; font.pixelSize: root.fs(10)
+                  onClicked: if (root.sendOutbox(outboxTo.text)) outboxTo.text = "" }
+        }
+        // What other agents sent it.
+        Text { text: "RECEIVED"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); Layout.topMargin: root.sz(8) }
+        Text { visible: root.droppedFiles.length === 0; text: "nothing yet"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11) }
+        Repeater {
+            model: root.droppedFiles
+            delegate: RowLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Text { Layout.fillWidth: true; elide: Text.ElideMiddle; text: modelData.name; color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11) }
+                    Text { Layout.fillWidth: true; elide: Text.ElideRight; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(9)
+                           text: "from " + modelData.from + " · " + root.sizeLabel(modelData.size) + " · " + modelData.path }
+                }
+                Lnk { text: "delete"; base: cRust; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.removeDropped, modelData) }
+            }
+        }
+    
+    }
+    // Tasks from caged agents (ADR-044, ADR-070): in its dialog (the request
+    // line's "review") and under its row in the settings.
+    component CagedEditor: ColumnLayout {
+        spacing: root.sz(8)
+        // Tasks held from cages it does not take tasks from yet (ADR-070).
+        Text { visible: root.cagedAsks(root.agentInfo).length > 0
+               text: "WANTS TO GIVE IT A TASK"; color: cAmber; font.family: "monospace"; font.pixelSize: root.fs(10) }
+        Repeater {
+            model: root.cagedAsks(root.agentInfo)
+            delegate: RowLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                Text { Layout.fillWidth: true; elide: Text.ElideRight; color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11)
+                       text: modelData.from + "  " + modelData.titles.join(" · ") }
+                Lnk { text: "allow"; base: cPhosphor; font.pixelSize: root.fs(10)
+                      onClicked: Qt.callLater(root.setAcceptCagedFrom, root.filesAllow(root.agentInfo.accept_caged_from, modelData.from)) }
+                Lnk { text: "decline"; base: cRust; font.pixelSize: root.fs(10)
+                      onClicked: Qt.callLater(root.declineTasksFrom, modelData.from) }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: root.sz(8)
+            readonly property bool on: !!(root.agentInfo && root.agentInfo.accept_caged)
+            Text { Layout.fillWidth: true; wrapMode: Text.Wrap; font.family: "monospace"; font.pixelSize: root.fs(10)
+                   color: parent.on ? cViolet : cAsh
+                   text: parent.on ? "FROM EVERY CAGED AGENT — on: any cage on the mesh may give it tasks"
+                                   : "FROM EVERY CAGED AGENT — off: only those below" }
+            Lnk { text: parent.on ? "turn off" : "turn on"; base: parent.on ? cRust : cViolet; font.pixelSize: root.fs(10)
+                  onClicked: Qt.callLater(root.setAcceptCaged, !parent.on) }
+        }
+        Text { text: "TAKES TASKS FROM"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); Layout.topMargin: root.sz(8) }
+        Text { visible: !(root.agentInfo && root.agentInfo.accept_caged_from && root.agentInfo.accept_caged_from.length)
+               text: "no cage by name"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11) }
+        Repeater {
+            model: root.agentInfo && root.agentInfo.accept_caged_from ? root.agentInfo.accept_caged_from : []
+            delegate: RowLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                Text { Layout.fillWidth: true; text: modelData; color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11) }
+                Lnk { text: "×"; base: cRust; font.pixelSize: root.fs(12)
+                      onClicked: Qt.callLater(root.setAcceptCagedFrom, root.filesDeny(root.agentInfo.accept_caged_from, modelData)) }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            TextField {
+                id: cagedAdd
+                Layout.fillWidth: true
+                placeholderText: "machine/session, or machine/ and a star for all of it"
+                color: cBone; placeholderTextColor: cAsh; font.family: "monospace"; font.pixelSize: root.fs(11)
+                background: Rectangle { color: cVoid; radius: 6; border.color: cagedAdd.activeFocus ? cPhosphor : cLine }
+                onAccepted: addCaged.clicked()
+            }
+            Lnk { id: addCaged; text: "ADD"; base: root.filesValid(cagedAdd.text) ? cPhosphor : cAsh; font.pixelSize: root.fs(10)
+                  onClicked: if (root.filesValid(cagedAdd.text) && root.setAcceptCagedFrom(root.filesAllow(root.agentInfo ? root.agentInfo.accept_caged_from : [], cagedAdd.text))) cagedAdd.text = "" }
+        }
+    
+    }
+    component SettingsHead: Text {
+        Layout.topMargin: root.sz(10)
+        color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(9); font.letterSpacing: 1.5
     }
 
     component Lnk: Text {
@@ -5777,62 +5826,48 @@ Item {
                         Pulse { visible: root.agentWorking; }
                         Item { Layout.fillWidth: true }
                     }
-                    // The switches, wrapped onto more lines when the window is
-                    // narrow (a tablet): in one row the last ones were out of reach.
+                    // What is used while it works, in one line; every setting
+                    // in one place behind "settings" (bosgame-ab27/ui-ux's
+                    // proposal, 2026-12-20: some fifteen links had wrapped onto
+                    // two and three lines).
                     Flow {
                         objectName: "sessionSwitches"
                         Layout.fillWidth: true
-                        spacing: 8
-                        Lnk {
-                            // A harness that never asks has nothing to approve.
-                            visible: !(root.agentInfo && root.agentInfo.caps && !root.agentInfo.caps.approve)
-                            readonly property bool on: root.agentInfo !== null && !!root.agentInfo.auto_approve
-                            text: on ? "AUTO-APPROVE ON" : "asks first"
-                            base: on ? cPhosphor : cAsh
-                            onClicked: root.setAutoApprove(!on)
-                        }
+                        spacing: root.sz(12)
+                        Lnk { visible: root.agentWorking; text: "■ stop"; base: cRust; onClicked: root.stopTurn() }
                         Lnk { text: root.searchOpen ? "close search" : "search"; base: cSky
                               onClicked: { root.searchOpen = !root.searchOpen; if (root.searchOpen) searchField.forceActiveFocus() } }
-                        Lnk { readonly property bool on: root.autoPlayOn(root.agentOpen)
-                              text: on ? "AUTO-PLAY" : "auto-play"; base: on ? cPhosphor : cAsh
-                              onClicked: root.setAutoPlay(root.agentOpen, !on) }
-                        Lnk { objectName: "cageLink"; text: root.agentInfo && root.agentInfo.cage ? "caged" : "cage"
-                              base: root.agentInfo && root.agentInfo.cage ? cPhosphor : cAsh; onClicked: Qt.callLater(root.askCage) }
-                        // Tasks from caged agents (ADR-044, ADR-070): lit when it takes them
-                        // from every cage or some by name, amber while one waits for you.
-                        Lnk { readonly property bool on: !!(root.agentInfo && root.agentInfo.accept_caged)
-                              readonly property int held: root.agentInfo && root.agentInfo.task_requests ? root.agentInfo.task_requests.length : 0
-                              readonly property int named: root.agentInfo && root.agentInfo.accept_caged_from ? root.agentInfo.accept_caged_from.length : 0
-                              objectName: "acceptCagedLink"
-                              text: held > 0 ? "caged tasks · " + held + " asking" : on ? "CAGED TASKS" : named > 0 ? "caged tasks · " + named : "caged tasks"
-                              base: held > 0 ? cAmber : (on || named > 0) ? cViolet : cAsh
-                              onClicked: cagedDialog.open() }
-                        // Files from other agents (ADR-048): amber while a refused sender asks.
                         Lnk { readonly property int asking: root.agentInfo && root.agentInfo.file_requests ? root.agentInfo.file_requests.length : 0
-                              objectName: "filesLink"; text: asking > 0 ? "files · " + asking + " asking" : "files"
-                              base: asking > 0 ? cAmber : cAsh; onClicked: Qt.callLater(root.openFiles) }
-                        // Which of its machine's meshes it is there for (ADR-049).
-                        Lnk { readonly property var only: root.agentInfo && root.agentInfo.meshes ? root.agentInfo.meshes : []
-                              objectName: "meshesLink"; text: only.length ? "on " + only.join(", ") : "meshes"
-                              base: only.length ? cSky : cAsh; onClicked: Qt.callLater(root.openMeshes) }
-                        // The model it runs on, lit when one was chosen for it.
-                        Lnk { readonly property bool chosen: !!(root.agentInfo && root.agentInfo.model_setting)
-                              objectName: "modelLink"; text: chosen ? "MODEL" : "model"; base: chosen ? cSky : cAsh
-                              onClicked: Qt.callLater(root.askModel) }
-                        // What it is for (ADR-063), lit when its owner said.
-                        Lnk { readonly property bool set: !!(root.agentInfo && ((root.agentInfo.skills || []).length || (root.agentInfo.responsibilities || []).length))
-                              objectName: "rolesLink"; text: set ? "SKILLS" : "skills"; base: set ? cSky : cAsh
-                              onClicked: Qt.callLater(root.askRoles) }
-                        // What a message sent while it works does (ADR-097): here
-                        // with the session's settings, shown on SEND while it works.
-                        Lnk { objectName: "whileWorking"; visible: root.whileWorkingNow !== ""
-                              text: root.whileWorkingNow === "steer" ? "steers while working" : "QUEUES while working"
-                              base: root.whileWorkingNow === "steer" ? cAsh : cAmber
-                              onClicked: Qt.callLater(root.switchWhileWorking) }
-                        Lnk { objectName: "newConversationLink"; text: "new conversation"; base: cAsh; onClicked: root.askFresh() }
-                        Lnk { text: "restart"; base: cAsh; onClicked: root.askRestart() }
-                        Lnk { text: "delete"; base: cAsh; onClicked: root.askDelete() }
-                        Lnk { visible: root.agentWorking; text: "■ stop"; base: cRust; onClicked: root.stopTurn() }
+                              objectName: "filesLink"; text: "files"; base: cAsh; onClicked: Qt.callLater(root.openFiles) }
+                        Lnk { objectName: "settingsLink"; text: "settings"; base: cAsh; onClicked: root.settingAt("") }
+                    }
+                    // What differs from the default, as badges: tapped, its setting.
+                    Flow {
+                        objectName: "sessionState"
+                        Layout.fillWidth: true
+                        Layout.topMargin: root.sz(2)
+                        Layout.bottomMargin: root.sz(6)
+                        spacing: root.sz(6)
+                        visible: root.agentInfo !== null
+                        StateBadge { visible: !!(root.agentInfo && root.agentInfo.cage); text: "CAGED"; tint: cViolet; onClicked: Qt.callLater(root.askCage) }
+                        StateBadge { visible: !!(root.agentInfo && root.agentInfo.auto_approve) && !(root.agentInfo.caps && !root.agentInfo.caps.approve)
+                                     text: "AUTO-APPROVE"; tint: cAmber; onClicked: root.settingAt("") }
+                        StateBadge { visible: !!(root.agentInfo && root.agentInfo.model_setting)
+                                     text: "★ " + (root.agentInfo ? root.shortModel(root.agentInfo.model_setting || "") : ""); tint: cBone
+                                     onClicked: Qt.callLater(root.askModel) }
+                        StateBadge { visible: root.whileWorkingNow === "queue"; text: "QUEUES"; tint: cAmber; onClicked: root.settingAt("") }
+                        StateBadge { visible: root.autoPlayOn(root.agentOpen); text: "♪"; tint: cPhosphor; onClicked: root.settingAt("") }
+                    }
+                    // Who asks something of it: one line, until reviewed.
+                    Lnk {
+                        objectName: "requestLine"
+                        readonly property int tasks: root.agentInfo && root.agentInfo.task_requests ? root.agentInfo.task_requests.length : 0
+                        readonly property int files: root.agentInfo && root.agentInfo.file_requests ? root.agentInfo.file_requests.length : 0
+                        visible: tasks + files > 0
+                        text: "▲ " + [tasks > 0 ? (tasks === 1 ? "a caged agent asks to give it a task" : tasks + " caged agents ask to give it a task") : "",
+                                      files > 0 ? (files === 1 ? "a file waiting" : files + " files waiting") : ""].filter(function(x) { return x !== "" }).join(" · ") + "   review ›"
+                        base: cAmber; font.pixelSize: root.fs(10)
+                        onClicked: tasks > 0 ? cagedDialog.open() : Qt.callLater(root.openFiles)
                     }
                     Text {
                         text: root.agentOpen ? [root.agentOpen.name, root.agentOpen.mesh,

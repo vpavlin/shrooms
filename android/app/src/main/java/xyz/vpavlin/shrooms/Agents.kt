@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -1141,20 +1142,10 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit) {
 private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String) -> Unit = {}) {
     var askDelete by remember { mutableStateOf(false) }
     var askRestart by remember { mutableStateOf(false) }
-    var askFresh by remember { mutableStateOf(false) }
     var filesOpen by remember { mutableStateOf(false) }
     var cagedOpen by remember { mutableStateOf(false) }
-    var meshesOpen by remember { mutableStateOf(false) }
-    // The cage dialog: the machine's offer, asked when it opens, and the options chosen.
-    var cageAsk by remember { mutableStateOf(false) }
-    var cageOffer by remember { mutableStateOf<CageOffer?>(null) }
-    var cageOpts by remember { mutableStateOf(SessionCage("")) }
-    var renaming by remember { mutableStateOf<String?>(null) }
-    // The model dialog: what is typed, and the models its machine's sessions run on, to pick from.
-    var modelDraft by remember { mutableStateOf<String?>(null) }
-    // What it is for (ADR-063), as edited: skills' lines, responsibilities' lines.
-    var rolesDraft by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var modelsSeen by remember { mutableStateOf<List<String>>(emptyList()) }
+    // The settings page, open on the row named ("" for none), or closed.
+    var settingsAt by remember { mutableStateOf<String?>(null) }
     // How many of the last events are loaded: 0 is everything, once asked for;
     // more, to reach a search result further back.
     var tail by remember(o) { mutableStateOf(SESSION_TAIL) }
@@ -1480,7 +1471,6 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
     }
     if (filesOpen) FilesDialog(client, o.session, info, onChanged = { info = it }) { filesOpen = false }
     if (cagedOpen) CagedTasksDialog(client, o.session, info, onChanged = { info = it }) { cagedOpen = false }
-    if (meshesOpen) MeshesDialog(client, o.session, info?.meshes.orEmpty(), onSaved = { info = info?.copy(meshes = it) }) { meshesOpen = false }
     // Ends the turn running now, as Esc does in Claude Code's terminal; the
     // session stays and takes the next message.
     fun stopTurn() { scope.launch(Dispatchers.IO) { runCatching { client.interrupt(o.session) } } }
@@ -1548,152 +1538,148 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
     // For a process that stop does not reach — a request hanging on a dropped
     // connection. Only this session's; the others on the machine go on.
     if (recording) RecordingDialog(recordingFor ?: o, recorder.startedAt, onSend = { stopAndQueue() }, onCancel = { cancelRecording() })
-    renaming?.let { draft ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { renaming = null },
-            containerColor = Palette.Panel,
-            title = { Text("Rename ${o.session}", color = Palette.Bone) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Field("name", draft) { renaming = it }
-                    Text("Letters, digits, dot, dash and underscore. Its history and what it is doing go with it.",
-                        style = MaterialTheme.typography.bodySmall, color = Palette.Ash)
-                }
-            },
-            confirmButton = {
-                Text("RENAME", style = MaterialTheme.typography.labelSmall, color = Palette.Phosphor,
-                    modifier = Modifier.clickable {
-                        val to = draft.trim()
-                        renaming = null
-                        scope.launch {
-                            withContext(Dispatchers.IO) { runCatching { client.rename(o.session, to) } }
-                                .onSuccess { renamedTo(to) }
-                                .onFailure { actionError = it.message ?: "could not rename it" }
-                        }
-                    }.padding(12.dp))
-            },
-            dismissButton = {
-                Text("CANCEL", style = MaterialTheme.typography.labelSmall, color = Palette.Ash,
-                    modifier = Modifier.clickable { renaming = null }.padding(12.dp))
-            },
-        )
-    }
-    modelDraft?.let { draft ->
-        fun choose(model: String) {
-            modelDraft = null
+    // Every setting of the session in one page, in four groups. A row says
+    // what it is now; tapped, its editor opens under it, in place, one at a
+    // time (the owner, 2026-12-20: a dialog over the settings for each one
+    // was one window too many). Only delete still asks in a dialog of its own.
+    settingsAt?.let { at ->
+        val i = info
+        var open by remember(at) { mutableStateOf(at) }
+        fun toggle(row: String) { open = if (open == row) "" else row }
+        fun saving(what: String, call: () -> Unit, done: () -> Unit = {}) {
             scope.launch {
-                withContext(Dispatchers.IO) { runCatching { client.setModel(o.session, model) } }
-                    .onSuccess { info = info?.copy(modelSetting = model, running = false) }
-                    .onFailure { actionError = it.message ?: "could not change the model" }
+                withContext(Dispatchers.IO) { runCatching(call) }
+                    .onSuccess { actionError = ""; done() }
+                    .onFailure { actionError = it.message ?: "could not $what" }
             }
         }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { modelDraft = null },
-            containerColor = Palette.Panel,
-            title = { Text("Model for ${o.session}", color = Palette.Bone) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Now: ${info?.model?.ifEmpty { "not known yet" } ?: "not known yet"}" +
-                        if (info?.modelSetting.isNullOrEmpty()) ", its machine's default" else ", chosen",
-                        style = MaterialTheme.typography.bodySmall, color = Palette.Ash)
-                    Field("model", draft) { modelDraft = it }
-                    if (modelsSeen.isNotEmpty()) Text("On ${o.host}:", style = MaterialTheme.typography.labelSmall, color = Palette.Ash)
-                    @OptIn(ExperimentalLayoutApi::class)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        modelsSeen.forEach { m ->
-                            Text(m, style = MaterialTheme.typography.labelSmall, color = Palette.Sky,
-                                modifier = Modifier.border(1.dp, Palette.Line, RoundedCornerShape(10.dp))
-                                    .clickable { modelDraft = m }.padding(horizontal = 10.dp, vertical = 6.dp))
+        androidx.compose.ui.window.Dialog(onDismissRequest = { settingsAt = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            Column(Modifier.fillMaxSize().background(Palette.Void).verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("←", color = Palette.Phosphor, style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.clickable { settingsAt = null }.padding(end = 12.dp))
+                    Text("SETTINGS · ${o.session}", style = MaterialTheme.typography.labelMedium, color = Palette.Phosphor)
+                }
+                if (actionError.isNotEmpty()) Text(actionError, style = MaterialTheme.typography.labelSmall, color = Palette.Rust)
+
+                SettingsHead("HOW IT WORKS")
+                if (i?.approves != false) {
+                    val auto = i?.autoApprove == true
+                    SettingRow("approvals", if (auto) "auto-approve: runs tools without asking" else "asks first",
+                        if (auto) Palette.Amber else Palette.Bone, switch = true, onClick = {
+                        saving("change it", { client.setAutoApprove(o.session, !auto) }) { info = info?.copy(autoApprove = !auto) }
+                    })
+                }
+                if (whileWorking.isNotEmpty()) {
+                    SettingRow("a message while it works", if (whileWorking == "queue") "queues after its turn" else "steers, at its next step",
+                        if (whileWorking == "queue") Palette.Amber else Palette.Bone, switch = true, onClick = {
+                        val to = if (whileWorking == "steer") "queue" else "steer"
+                        val was = whileWorking
+                        whileWorking = to
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { client.setWhileWorking(o.session, to) } }
+                                .onFailure { whileWorking = was; actionError = it.message ?: "could not change it" }
+                        }
+                    })
+                }
+                SettingRow("read replies aloud", if (autoPlay) "on" else "off", switch = true, onClick = {
+                    val last = maxOf(info?.lastSeq ?: 0, events.lastOrNull()?.seq ?: 0)
+                    Speech.setAutoPlay(ctx, o.host, o.session, !autoPlay, last)
+                })
+
+                SettingsHead("WHAT IT IS")
+                SettingRow("name", o.session, open = open == "name", onClick = { toggle("name") }) {
+                    var draft by remember { mutableStateOf(o.session) }
+                    Field("name", draft) { draft = it }
+                    Note("Letters, digits, dot, dash and underscore. Its history and what it is doing go with it.")
+                    Actions("RENAME" to Palette.Phosphor) {
+                        val to = draft.trim()
+                        saving("rename it", { client.rename(o.session, to) }) { settingsAt = null; renamedTo(to) }
+                    }
+                }
+                val chosen = i?.modelSetting.orEmpty()
+                SettingRow("model", if (chosen.isNotEmpty()) shortModel(chosen) + " (chosen)" else "machine's default" +
+                    (i?.model?.takeIf { it.isNotEmpty() }?.let { " (${shortModel(it)})" } ?: ""),
+                    open = open == "model", onClick = { toggle("model") }) {
+                    var draft by remember { mutableStateOf(chosen.ifEmpty { info?.model.orEmpty() }) }
+                    var seen by remember { mutableStateOf<List<String>>(emptyList()) }
+                    LaunchedEffect(Unit) {
+                        seen = withContext(Dispatchers.IO) {
+                            runCatching { client.sessions() }.getOrDefault(emptyList())
+                                .filter { it.harness == (info?.harness ?: "claude") }
+                                .flatMap { listOf(it.model, it.modelSetting) }.filter { it.isNotEmpty() && it != "<synthetic>" }.distinct().sorted()
                         }
                     }
-                    Text(if ((info?.harness ?: "claude") == "pi") "As pi names it: provider/model, e.g. venice/claude-haiku-5-5."
-                        else "As Claude Code takes it: haiku, sonnet, opus, or a full model name.",
-                        style = MaterialTheme.typography.bodySmall, color = Palette.Ash)
-                    Text("It is stopped, and your next message carries on in the same conversation on the new model.",
-                        style = MaterialTheme.typography.bodySmall, color = Palette.Ash)
+                    fun choose(model: String) = saving("change the model", { client.setModel(o.session, model) }) {
+                        info = info?.copy(modelSetting = model, running = false); open = ""
+                    }
+                    Field("model", draft) { draft = it }
+                    if (seen.isNotEmpty()) Text("On ${o.host}:", style = MaterialTheme.typography.labelSmall, color = Palette.Ash)
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        seen.forEach { m ->
+                            Text(m, style = MaterialTheme.typography.labelSmall, color = Palette.Sky,
+                                modifier = Modifier.border(1.dp, Palette.Line, RoundedCornerShape(10.dp))
+                                    .clickable { draft = m }.padding(horizontal = 10.dp, vertical = 6.dp))
+                        }
+                    }
+                    Note(if ((info?.harness ?: "claude") == "pi") "As pi names it: provider/model, e.g. venice/claude-haiku-5-5."
+                        else "As Claude Code takes it: haiku, sonnet, opus, or a full model name.")
+                    Note("It is stopped, and your next message carries on in the same conversation on the new model.")
+                    Actions(*listOfNotNull("SET" to Palette.Phosphor, if (chosen.isNotEmpty()) "DEFAULT" to Palette.Ash else null).toTypedArray()) {
+                        if (it == "SET") choose(draft.trim()) else choose("")
+                    }
                 }
-            },
-            confirmButton = {
-                Text("SET", style = MaterialTheme.typography.labelSmall, color = Palette.Phosphor,
-                    modifier = Modifier.clickable { choose(draft.trim()) }.padding(12.dp))
-            },
-            dismissButton = {
-                Row {
-                    if (!info?.modelSetting.isNullOrEmpty()) Text("DEFAULT", style = MaterialTheme.typography.labelSmall, color = Palette.Ash,
-                        modifier = Modifier.clickable { choose("") }.padding(12.dp))
-                    Text("CANCEL", style = MaterialTheme.typography.labelSmall, color = Palette.Ash,
-                        modifier = Modifier.clickable { modelDraft = null }.padding(12.dp))
-                }
-            },
-        )
-    }
-    rolesDraft?.let { (skillsDraft, dutiesDraft) ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { rolesDraft = null },
-            containerColor = Palette.Panel,
-            title = { Text("What ${o.session} is for", color = Palette.Bone) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingRow("skills", i?.skills?.takeIf { it.isNotEmpty() }?.joinToString(", ") { it.name } ?: "not said",
+                    open = open == "skills", onClick = { toggle("skills") }) {
+                    var skills by remember { mutableStateOf(skillsText(info?.skills.orEmpty())) }
+                    var duties by remember { mutableStateOf(info?.responsibilities.orEmpty().joinToString("\n")) }
                     Text("GOOD AT — a line each: name: what it means #tags", style = MaterialTheme.typography.labelSmall, color = Palette.Ash)
-                    OutlinedTextField(value = skillsDraft, onValueChange = { rolesDraft = it to dutiesDraft }, minLines = 3,
+                    OutlinedTextField(value = skills, onValueChange = { skills = it }, minLines = 3,
                         placeholder = { Text("Basecamp apps: QML views and core modules #basecamp", color = Palette.Ash) },
                         textStyle = MaterialTheme.typography.bodySmall.copy(color = Palette.Bone), modifier = Modifier.fillMaxWidth())
                     Text("RESPONSIBLE FOR — what it may do without asking you, a line each", style = MaterialTheme.typography.labelSmall, color = Palette.Ash)
-                    OutlinedTextField(value = dutiesDraft, onValueChange = { rolesDraft = skillsDraft to it }, minLines = 2,
+                    OutlinedTextField(value = duties, onValueChange = { duties = it }, minLines = 2,
                         placeholder = { Text("publishes to the LAN repos", color = Palette.Ash) },
                         textStyle = MaterialTheme.typography.bodySmall.copy(color = Palette.Bone), modifier = Modifier.fillMaxWidth())
-                    Text("On its card for other agents to read: they ask the one whose skills fit. Only you set these.",
-                        style = MaterialTheme.typography.bodySmall, color = Palette.Ash)
-                }
-            },
-            confirmButton = {
-                Text("SET", style = MaterialTheme.typography.labelSmall, color = Palette.Phosphor,
-                    modifier = Modifier.clickable {
-                        val sk = parseSkills(skillsDraft)
-                        val ds = parseDuties(dutiesDraft)
-                        rolesDraft = null
-                        scope.launch {
-                            withContext(Dispatchers.IO) { runCatching { client.setRoles(o.session, sk, ds) } }
-                                .onSuccess { info = info?.copy(skills = sk, responsibilities = ds) }
-                                .onFailure { actionError = it.message ?: "could not set what it is for" }
+                    Note("On its card for other agents to read: they ask the one whose skills fit. Only you set these.")
+                    Actions("SET" to Palette.Phosphor) {
+                        val sk = parseSkills(skills)
+                        val ds = parseDuties(duties)
+                        saving("set what it is for", { client.setRoles(o.session, sk, ds) }) {
+                            info = info?.copy(skills = sk, responsibilities = ds); open = ""
                         }
-                    }.padding(12.dp))
-            },
-            dismissButton = {
-                Text("CANCEL", style = MaterialTheme.typography.labelSmall, color = Palette.Ash,
-                    modifier = Modifier.clickable { rolesDraft = null }.padding(12.dp))
-            },
-        )
-    }
-    if (cageAsk) {
-        val caged = info?.cage != null
-        fun move(to: SessionCage?) {
-            cageAsk = false
-            scope.launch {
-                withContext(Dispatchers.IO) { runCatching { client.setCage(o.session, to) } }
-                    .onSuccess { info = info?.copy(cage = to, running = false) }
-                    .onFailure { actionError = it.message ?: "could not move it" }
-            }
-        }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { cageAsk = false },
-            containerColor = Palette.Panel,
-            title = { Text(if (caged) "${o.session} is in a cage (${cageWords(info!!.cage!!)})" else "Move ${o.session} into a cage?", color = Palette.Bone) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val offer = cageOffer
-                    Text(if (offer == null) "asking ${o.host}…" else cageNote(offer) +
+                    }
+                }
+
+                SettingsHead("WHO REACHES IT")
+                val only = i?.meshes.orEmpty()
+                SettingRow("meshes", if (only.isEmpty()) "every mesh of its machine" else "only ${only.joinToString(", ")}",
+                    open = open == "meshes", onClick = { toggle("meshes") }) {
+                    MeshesPanel(client, o.session, only) { info = info?.copy(meshes = it) }
+                }
+                SettingRow("cage", i?.cage?.let { "caged: ${cageWords(it)}" } ?: "not caged", if (i?.cage != null) Palette.Violet else Palette.Bone,
+                    open = open == "cage", onClick = { toggle("cage") }) {
+                    val caged = info?.cage != null
+                    var offer by remember { mutableStateOf<CageOffer?>(null) }
+                    var opts by remember { mutableStateOf(info?.cage ?: SessionCage("")) }
+                    LaunchedEffect(Unit) { offer = withContext(Dispatchers.IO) { client.offer().cage } }
+                    fun move(to: SessionCage?) = saving("move it", { client.setCage(o.session, to) }) {
+                        info = info?.copy(cage = to, running = false); open = ""
+                    }
+                    val off = offer
+                    Note(if (off == null) "asking ${o.host}…" else cageNote(off) +
                         " Its process is stopped and the conversation carries on in the cage with the next message" +
-                        if (caged) "; a cage changed or left is deleted, with what was installed in it." else ".",
-                        style = MaterialTheme.typography.bodySmall, color = Palette.Ash)
-                    if (offer != null) CageOptions(offer, cageOpts) { cageOpts = it }
+                        if (caged) "; a cage changed or left is deleted, with what was installed in it." else ".")
+                    if (off != null) CageOptions(off, opts) { opts = it }
                     // Its cage's memory and CPUs, set on the cage as it is: nothing reinstalled.
                     info?.cage?.let { c ->
                         var mem by remember(c) { mutableStateOf(c.memory) }
                         var cpu by remember(c) { mutableStateOf(c.cpus) }
-                        Text("RESOURCES — set on its cage as it is, nothing reinstalled. Empty is the machine's (" +
-                            c.machineMemory.ifEmpty { "no limit" } + ", " + c.machineCpus.ifEmpty { "all" } + " CPUs).",
-                            style = MaterialTheme.typography.bodySmall, color = Palette.Ash)
+                        Note("RESOURCES — set on its cage as it is, nothing reinstalled. Empty is the machine's (" +
+                            c.machineMemory.ifEmpty { "no limit" } + ", " + c.machineCpus.ifEmpty { "all" } + " CPUs).")
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.weight(1f)) { Field("memory, e.g. 16g", mem) { mem = it } }
                             Box(Modifier.weight(1f)) { Field("CPUs", cpu) { cpu = it } }
@@ -1707,38 +1693,37 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
                                 }.padding(8.dp))
                         }
                     }
-                    if (working) Text("It is working: move it once it is idle.", style = MaterialTheme.typography.bodySmall, color = Palette.Amber)
+                    if (working) Note("It is working: move it once it is idle.", Palette.Amber)
+                    Actions(*listOfNotNull(if (caged) "TAKE OUT" to Palette.Rust else null,
+                        if (off != null) (if (caged) "CHANGE" else "MOVE IN") to Palette.Phosphor else null).toTypedArray()) {
+                        if (it == "TAKE OUT") move(null) else move(opts)
+                    }
                 }
-            },
-            confirmButton = {
-                Row {
-                    if (caged) Text("TAKE OUT", style = MaterialTheme.typography.labelSmall, color = Palette.Rust,
-                        modifier = Modifier.clickable { move(null) }.padding(12.dp))
-                    if (cageOffer != null) Text(if (caged) "CHANGE" else "MOVE IN", style = MaterialTheme.typography.labelSmall, color = Palette.Phosphor,
-                        modifier = Modifier.clickable { move(cageOpts) }.padding(12.dp))
+                val held = i?.taskRequests?.size ?: 0
+                val named = i?.acceptCagedFrom?.size ?: 0
+                SettingRow("tasks from caged agents", (if (i?.acceptCaged == true) "from every cage" else if (named > 0) "from $named by name" else "none") +
+                    (if (held > 0) " · $held asking" else ""), if (held > 0) Palette.Amber else Palette.Bone,
+                    open = open == "caged", onClick = { toggle("caged") }) {
+                    CagedTasksPanel(client, o.session, info, onChanged = { info = it })
                 }
-            },
-            dismissButton = {
-                Text("CANCEL", style = MaterialTheme.typography.labelSmall, color = Palette.Ash,
-                    modifier = Modifier.clickable { cageAsk = false }.padding(12.dp))
-            },
-        )
-    }
-    // A fresh conversation (ADR-072), and whether other agents may ask for one.
-    if (askFresh) {
-        val caged = info?.cage != null
-        var freshByAgents by remember { mutableStateOf(info?.freshByAgents == true) }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { askFresh = false },
-            containerColor = Palette.Panel,
-            title = { Text("Start ${o.session} fresh?", color = Palette.Bone) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("A new conversation: none of its earlier context. Its name, model, settings and role stay, and the old " +
+                val from = i?.acceptFilesFrom?.size ?: 0
+                val asking = i?.fileRequests?.size ?: 0
+                SettingRow("files from other agents", (if (from > 0) "from $from" else "none allowed") + (if (asking > 0) " · $asking asking" else ""),
+                    if (asking > 0) Palette.Amber else Palette.Bone, open = open == "files", onClick = { toggle("files") }) {
+                    FilesPanel(client, o.session, info, onChanged = { info = it })
+                }
+
+                // The careful ones, last and apart.
+                Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(1.dp).background(Palette.Rust))
+                SettingsHead("CAREFUL", Palette.Rust)
+                SettingRow("new conversation", "start over: forgets this conversation's context",
+                    open = open == "fresh", onClick = { toggle("fresh") }) {
+                    val caged = info?.cage != null
+                    var freshByAgents by remember { mutableStateOf(info?.freshByAgents == true) }
+                    Note("A new conversation: none of its earlier context. Its name, model, settings and role stay, and the old " +
                         "conversation stays in its history." +
                         if (caged) " Its working folder is cleared — moved aside for 30 days — but for dot-files, AGENTS.md and " +
-                            "what .keep lists; what is installed in its cage stays." else " Its folder is not touched.",
-                        style = MaterialTheme.typography.bodySmall, color = Palette.Ash)
+                            "what .keep lists; what is installed in its cage stays." else " Its folder is not touched.")
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable {
                         freshByAgents = !freshByAgents
                         val on = freshByAgents
@@ -1752,23 +1737,20 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
                         Text("Other agents may start it fresh with a task they send. Off, only you can.",
                             style = MaterialTheme.typography.bodySmall, color = Palette.Bone)
                     }
+                    Actions("START FRESH" to Palette.Rust) {
+                        saving("start it fresh", { client.newConversation(o.session) }) { settingsAt = null }
+                    }
                 }
-            },
-            confirmButton = {
-                Text("START FRESH", style = MaterialTheme.typography.labelSmall, color = Palette.Rust,
-                    modifier = Modifier.clickable {
-                        askFresh = false
-                        scope.launch {
-                            withContext(Dispatchers.IO) { runCatching { client.newConversation(o.session) } }
-                                .onFailure { actionError = it.message ?: "could not start it fresh" }
-                        }
-                    }.padding(12.dp))
-            },
-            dismissButton = {
-                Text("CANCEL", style = MaterialTheme.typography.labelSmall, color = Palette.Ash,
-                    modifier = Modifier.clickable { askFresh = false }.padding(12.dp))
-            },
-        )
+                SettingRow("restart", "stop its process and resume the conversation",
+                    open = open == "restart", onClick = { toggle("restart") }) {
+                    Note("Ends its process — what it is doing now is lost — and starts it again on the same conversation.")
+                    Actions("RESTART" to Palette.Rust) {
+                        saving("restart it", { client.restart(o.session) }) { settingsAt = null }
+                    }
+                }
+                SettingRow("delete", "remove the session", Palette.Rust, onClick = { settingsAt = null; askDelete = true })
+            }
+        }
     }
     if (askRestart) {
         androidx.compose.material3.AlertDialog(
@@ -1818,10 +1800,10 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("‹", style = MaterialTheme.typography.titleMedium.copy(fontSize = 22.sp), color = Palette.Phosphor,
                     modifier = Modifier.clickable { onBack() }.padding(horizontal = 8.dp, vertical = 4.dp))
-                // Tapped, it is renamed.
+                // Tapped, it is renamed in its settings.
                 Text(o.session, style = MaterialTheme.typography.titleMedium, color = Palette.Bone,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).clickable { renaming = o.session })
+                    modifier = Modifier.weight(1f).clickable { settingsAt = "name" })
                 when {
                     waiting -> { Pulse(Palette.Amber); Spacer(Modifier.width(6.dp)); Label("NEEDS YOU") }
                     working -> { Pulse(Palette.Phosphor); Spacer(Modifier.width(6.dp)); Label("WORKING") }
@@ -1842,85 +1824,35 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
                     Box(Modifier.fillMaxWidth(f).height(2.dp).background(contextColour(i.contextUsed, i.contextWindow)))
                 }
             }
-            // Wrapped onto as many lines as it takes: in one row the controls
-            // past the phone's edge (cage, restart, delete) could not be reached.
-            @OptIn(ExperimentalLayoutApi::class)
-            FlowRow(verticalArrangement = Arrangement.Center, modifier = Modifier.padding(start = 22.dp, end = 8.dp)) {
-                val auto = i?.autoApprove == true
-                // A harness that never asks has nothing to approve.
-                if (i?.approves != false) Link(if (auto) "AUTO-APPROVE" else "asks first", if (auto) Palette.Phosphor else Palette.Ash) {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { runCatching { client.setAutoApprove(o.session, !auto) } }
-                            .onSuccess { info = i?.copy(autoApprove = !auto) }
-                            .onFailure { actionError = it.message ?: "could not change it" }
-                    }
-                }
-                Link(if (autoPlay) "AUTO-PLAY" else "auto-play", if (autoPlay) Palette.Phosphor else Palette.Ash) {
-                    val last = maxOf(info?.lastSeq ?: 0, events.lastOrNull()?.seq ?: 0)
-                    Speech.setAutoPlay(ctx, o.host, o.session, !autoPlay, last)
-                }
+            // What is used while it works, in one line; every setting in one
+            // place behind "settings" (bosgame-ab27/ui-ux's proposal,
+            // 2026-12-20: some fourteen links wrapped onto several lines).
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 22.dp, end = 8.dp)) {
                 if (working) Link("■ stop", Palette.Rust) { stopTurn() }
                 Link(if (searching) "close search" else "search", Palette.Sky) { searching = !searching }
-                // Tasks from caged agents (ADR-044, ADR-070): lit when it takes them from
-                // every cage, amber while one waits for you to allow or decline it.
-                val takesCaged = info?.acceptCaged == true
-                val held = info?.taskRequests?.size ?: 0
-                val named = info?.acceptCagedFrom?.size ?: 0
-                Link(when {
-                    held > 0 -> "caged tasks · $held asking"
-                    takesCaged -> "CAGED TASKS"
-                    named > 0 -> "caged tasks · $named"
-                    else -> "caged tasks"
-                }, when {
-                    held > 0 -> Palette.Amber
-                    takesCaged || named > 0 -> Palette.Violet
-                    else -> Palette.Ash
-                }) { cagedOpen = true }
-                // Files from other agents (ADR-048): amber while someone asks to send some.
-                val asking = info?.fileRequests?.size ?: 0
-                Link(if (asking > 0) "files · $asking asking" else "files", if (asking > 0) Palette.Amber else Palette.Ash) { filesOpen = true }
-                // Which of its machine's meshes it is there for (ADR-049).
-                val only = info?.meshes.orEmpty()
-                Link(if (only.isEmpty()) "meshes" else "on ${only.joinToString(", ")}", if (only.isEmpty()) Palette.Ash else Palette.Sky) { meshesOpen = true }
-                Link(if (info?.cage != null) "caged" else "cage", if (info?.cage != null) Palette.Phosphor else Palette.Ash) {
-                    cageOpts = info?.cage ?: SessionCage("")
-                    cageOffer = null
-                    cageAsk = true
-                    scope.launch { cageOffer = withContext(Dispatchers.IO) { client.offer().cage } }
-                }
-                // The model it runs on (lit when one was chosen for it), as the name is renamed.
-                val chosen = info?.modelSetting.orEmpty()
-                Link(if (chosen.isEmpty()) "model" else "MODEL", if (chosen.isEmpty()) Palette.Ash else Palette.Sky) {
-                    modelDraft = chosen.ifEmpty { info?.model.orEmpty() }
-                    modelsSeen = emptyList()
-                    scope.launch {
-                        modelsSeen = withContext(Dispatchers.IO) {
-                            runCatching { client.sessions() }.getOrDefault(emptyList())
-                                .filter { it.harness == (info?.harness ?: "claude") }
-                                .flatMap { listOf(it.model, it.modelSetting) }.filter { it.isNotEmpty() && it != "<synthetic>" }.distinct().sorted()
-                        }
-                    }
-                }
-                // What it is for (ADR-063), lit when its owner said.
-                val hasRoles = !info?.skills.isNullOrEmpty() || !info?.responsibilities.isNullOrEmpty()
-                Link(if (hasRoles) "SKILLS" else "skills", if (hasRoles) Palette.Sky else Palette.Ash) {
-                    rolesDraft = skillsText(info?.skills.orEmpty()) to info?.responsibilities.orEmpty().joinToString("\n")
-                }
-                if (whileWorking.isNotEmpty()) {
-                    Link(if (whileWorking == "steer") "steers while working" else "QUEUES while working",
-                        if (whileWorking == "steer") Palette.Ash else Palette.Amber) {
-                        val to = if (whileWorking == "steer") "queue" else "steer"
-                        val was = whileWorking
-                        whileWorking = to
-                        scope.launch {
-                            withContext(Dispatchers.IO) { runCatching { client.setWhileWorking(o.session, to) } }
-                                .onFailure { whileWorking = was; actionError = it.message ?: "could not change it" }
-                        }
-                    }
-                }
-                Link("new conversation", Palette.Ash) { askFresh = true }
-                Link("restart", Palette.Ash) { askRestart = true }
-                Link("delete", Palette.Ash) { askDelete = true }
+                Link("files", Palette.Ash) { filesOpen = true }
+                Link("settings", Palette.Ash) { settingsAt = "" }
+            }
+            // What differs from the default, as badges: tapped, its setting.
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(modifier = Modifier.padding(start = 30.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (i?.cage != null) StateBadge("CAGED", Palette.Violet) { settingsAt = "cage" }
+                if (i?.autoApprove == true && i.approves) StateBadge("AUTO-APPROVE", Palette.Amber) { settingsAt = "" }
+                if (!i?.modelSetting.isNullOrEmpty()) StateBadge("★ " + shortModel(i!!.modelSetting), Palette.Bone) { settingsAt = "model" }
+                if (whileWorking == "queue") StateBadge("QUEUES", Palette.Amber) { settingsAt = "" }
+                if (autoPlay) StateBadge("♪", Palette.Phosphor) { settingsAt = "" }
+            }
+            // Who asks something of it: one line, until reviewed.
+            val heldTasks = info?.taskRequests?.size ?: 0
+            val askingFiles = info?.fileRequests?.size ?: 0
+            if (heldTasks + askingFiles > 0) {
+                Text("▲ " + listOfNotNull(
+                    if (heldTasks == 1) "a caged agent asks to give it a task" else if (heldTasks > 1) "$heldTasks caged agents ask to give it a task" else null,
+                    if (askingFiles == 1) "a file waiting" else if (askingFiles > 1) "$askingFiles files waiting" else null,
+                ).joinToString(" · ") + "   review ›",
+                    style = MaterialTheme.typography.labelSmall, color = Palette.Amber,
+                    modifier = Modifier.padding(start = 30.dp, top = 4.dp).clickable { settingsAt = if (heldTasks > 0) "caged" else "files" })
             }
             if (keptAt != 0L) {
                 Text("offline — as it was ${whenSaid(keptAt)}", style = MaterialTheme.typography.labelSmall, color = Palette.Amber,
@@ -2796,3 +2728,51 @@ private fun RecordingDialog(to: OpenSession, startedAt: Long, onSend: () -> Unit
     }
 }
 
+
+/** A setting's state, outlined in its colour (the CAGED card's style). */
+@Composable
+private fun StateBadge(text: String, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    Text(text, style = MaterialTheme.typography.labelSmall, color = tint,
+        modifier = Modifier.border(1.dp, tint, RoundedCornerShape(4.dp)).clickable { onClick() }.padding(horizontal = 6.dp, vertical = 2.dp))
+}
+
+@Composable
+private fun SettingsHead(text: String, color: androidx.compose.ui.graphics.Color = Palette.Ash) {
+    Text(text, style = MaterialTheme.typography.labelSmall, color = color, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
+}
+
+/**
+ * A row of the settings: what it is and what it is now. A switch flips with
+ * a tap; any other row opens its editor under it.
+ */
+@Composable
+private fun SettingRow(label: String, value: String, tint: androidx.compose.ui.graphics.Color = Palette.Bone,
+                       switch: Boolean = false, open: Boolean = false, onClick: () -> Unit,
+                       editor: (@Composable ColumnScope.() -> Unit)? = null) {
+    Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = Palette.Ash)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(value, style = MaterialTheme.typography.bodyMedium, color = tint, modifier = Modifier.weight(1f))
+                Text(if (switch) "⇄" else if (open) "⌄" else "›", style = MaterialTheme.typography.titleMedium, color = Palette.Ash)
+            }
+        }
+        if (open && editor != null) Column(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp).border(1.dp, Palette.Line, RoundedCornerShape(6.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), content = editor)
+    }
+}
+
+@Composable
+private fun Note(text: String, color: androidx.compose.ui.graphics.Color = Palette.Ash) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+}
+
+/** An editor's buttons, right-aligned; the one tapped is passed by its label. */
+@Composable
+private fun Actions(vararg buttons: Pair<String, androidx.compose.ui.graphics.Color>, onTap: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        for ((label, tint) in buttons) Text(label, style = MaterialTheme.typography.labelSmall, color = tint,
+            modifier = Modifier.clickable { onTap(label) }.padding(horizontal = 12.dp, vertical = 8.dp))
+    }
+}
