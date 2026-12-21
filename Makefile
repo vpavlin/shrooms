@@ -14,7 +14,14 @@ LD_DIR ?= docker/build/lib
 LD_LIB ?= $(LD_DIR)
 LD_INC ?= $(LD_DIR)
 
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+SHLIB_EXT    := dylib
+BASECAMP_LIB ?= $(HOME)/Library/Application Support/Logos/LogosBasecamp/modules/delivery_module
+else
+SHLIB_EXT    := so
 BASECAMP_LIB ?= $(HOME)/.local/share/Logos/LogosBasecamp/modules/delivery_module
+endif
 
 # Absolute paths: cgo runs the compiler in each package's directory, so a
 # relative -I or -L resolves relative to internal/waku rather than the repo root.
@@ -47,9 +54,14 @@ deps:
 	docker build -f docker/build-lib.Dockerfile --target lib \
 		$(if $(GITHUB_TOKEN),--secret id=github_token$(comma)env=GITHUB_TOKEN) -o $(LD_DIR) .
 
-## Reuse the library Logos Basecamp installed. Copies every shipped .so:
-## liblogosdelivery dlopens libpq at runtime and that failure is fatal.
+## Reuse the library Logos Basecamp installed.
+## Linux: copies every shipped .so (liblogosdelivery dlopens libpq at runtime).
+## macOS: copies Basecamp's .dylibs, fetches the pinned headers, and compiles a
+## native libtinycbor.a (scripts/deps-macos.sh).
 deps-basecamp:
+ifeq ($(UNAME_S),Darwin)
+	@LD_DIR="$(LD_DIR)" BASECAMP_LIB="$(BASECAMP_LIB)" ./scripts/deps-macos.sh
+else
 	@test -f "$(BASECAMP_LIB)/liblogosdelivery.so" \
 		|| { echo "no liblogosdelivery.so in $(BASECAMP_LIB) — set BASECAMP_LIB"; exit 1; }
 	@mkdir -p $(LD_DIR)
@@ -58,12 +70,13 @@ deps-basecamp:
 	@test -f "$(LD_DIR)/liblogosdelivery.h" \
 		|| echo "note: no liblogosdelivery.h staged — set HDR=/path/to/liblogosdelivery.h"
 	@echo "staged $$(ls $(LD_DIR) | wc -l) files in $(LD_DIR)"
+endif
 
 check-lib:
 	@test -f "$(LD_INC)/liblogosdelivery.h" \
-		|| { echo "missing $(LD_INC)/liblogosdelivery.h — run 'make deps-release'"; exit 1; }
-	@test -f "$(LD_LIB)/liblogosdelivery.so" \
-		|| { echo "missing $(LD_LIB)/liblogosdelivery.so — run 'make deps-release'"; exit 1; }
+		|| { echo "missing $(LD_INC)/liblogosdelivery.h — run 'make $(if $(filter Darwin,$(UNAME_S)),deps-basecamp,deps-release)'"; exit 1; }
+	@test -f "$(LD_LIB)/liblogosdelivery.$(SHLIB_EXT)" \
+		|| { echo "missing $(LD_LIB)/liblogosdelivery.$(SHLIB_EXT) — run 'make $(if $(filter Darwin,$(UNAME_S)),deps-basecamp,deps-release)'"; exit 1; }
 
 ## --- binaries ---
 
@@ -160,12 +173,38 @@ deps-release:
 PREFIX  ?= /usr/local
 LIBDIR  ?= $(PREFIX)/lib/shrooms
 
-## Install the binary, its libraries and the systemd unit.
+## Install the binary, its libraries and the service definition (systemd on
+## Linux, launchd on macOS).
 ##
 ## The binary is relinked with an rpath pointing at the installed library
 ## directory, so it does not depend on this checkout still existing.
 install: check-lib
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(PREFIX)/bin
+ifeq ($(UNAME_S),Darwin)
+	install -m 0755 $(LD_LIB)/*.dylib $(DESTDIR)$(LIBDIR)/
+	CGO_LDFLAGS="-L$(abspath $(LD_LIB)) -llogosdelivery -Wl,-rpath,$(LIBDIR)" \
+		$(GO) build -trimpath $(GOTAGS) -ldflags "-X main.version=$(VERSION)" \
+		-o $(DESTDIR)$(PREFIX)/bin/shrooms ./cmd/shrooms
+	$(GO) build -trimpath -o $(DESTDIR)$(PREFIX)/bin/shrooms-agent ./cmd/shrooms-agent
+	install -d $(DESTDIR)/Library/LaunchDaemons
+	sed -e 's#/usr/local/#$(PREFIX)/#g' packaging/xyz.vpavlin.shrooms.plist \
+		> $(DESTDIR)/Library/LaunchDaemons/xyz.vpavlin.shrooms.plist
+	chmod 0644 $(DESTDIR)/Library/LaunchDaemons/xyz.vpavlin.shrooms.plist
+	@echo
+	@echo "installed:"
+	@echo "  $(PREFIX)/bin/shrooms"
+	@echo "  $(PREFIX)/bin/shrooms-agent"
+	@echo "  $(LIBDIR)/"
+	@echo "  /Library/LaunchDaemons/xyz.vpavlin.shrooms.plist"
+	@echo
+	@echo "next:"
+	@echo "  sudo shrooms init --mesh home --name $$(scutil --get LocalHostName 2>/dev/null || hostname -s)   # or: sudo shrooms join <TOKEN>"
+	@echo "  sudo launchctl bootstrap system /Library/LaunchDaemons/xyz.vpavlin.shrooms.plist"
+	@echo
+	@echo "agents on the mesh (optional, as yourself — not root):"
+	@echo "  sed -e 's#/usr/local/#$(PREFIX)/#g' -e \"s#SHROOMS_HOME#\$$HOME#g\" packaging/xyz.vpavlin.shrooms-agent.plist > ~/Library/LaunchAgents/xyz.vpavlin.shrooms-agent.plist"
+	@echo "  launchctl bootstrap gui/$${SUDO_UID:-$$(id -u)} ~/Library/LaunchAgents/xyz.vpavlin.shrooms-agent.plist"
+else
 	install -m 0644 $(LD_LIB)/*.so $(DESTDIR)$(LIBDIR)/
 	@cp $(LD_LIB)/*.so.* $(DESTDIR)$(LIBDIR)/ 2>/dev/null || true
 	CGO_LDFLAGS="-L$(abspath $(LD_LIB)) -llogosdelivery -Wl,-rpath,$(LIBDIR)" 		$(GO) build -trimpath $(GOTAGS) -ldflags "-X main.version=$(VERSION)" 		-o $(DESTDIR)$(PREFIX)/bin/shrooms ./cmd/shrooms
@@ -200,6 +239,7 @@ install: check-lib
 	@echo "to undo this:"
 	@echo "  sudo make uninstall    # the software; config and identity stay"
 	@echo "  sudo make purge        # those too, as if never installed"
+endif
 
 ## Remove the software. Config and identity stay, so this machine rejoins as
 ## the same device; `make purge` takes those too.
@@ -376,11 +416,18 @@ basecamp-core-lgx:
 	nix build ./basecamp/core#lgx-portable --print-build-logs --out-link result-core
 	@find -L result-core -name '*.lgx' -exec ls -lL {} \;
 
-## Publish both Basecamp packages, everywhere, every time.
+## Publish the Basecamp packages, everywhere, every time.
 ##
-## Both packages: the view and the core it depends on. Publishing the view
-## alone leaves Basecamp running a new interface against an old plugin, which
-## fails as buttons that do nothing rather than as an error anybody can read.
+## Four packages: the Shrooms view, shrooms_core, the Shrooms Agents view and
+## shrooms_agents_core. Publishing a view alone leaves Basecamp running a new
+## interface against an old plugin, which fails as buttons that do nothing
+## rather than as an error anybody can read.
+##
+## The bytes come from .github/workflows/basecamp-packages.yml, which builds
+## linux-amd64, linux-arm64 and darwin-arm64 and merges them. Building here
+## would publish only this machine's architecture, which is how a Mac Basecamp
+## ended up unable to install the package. The commit has to be pushed first:
+## CI builds the remote, not the working tree.
 ##
 ## Both places: the GitHub release anybody can fetch, and the self-hosted
 ## repository Basecamp on this network installs from. The second half goes
@@ -392,27 +439,8 @@ basecamp-core-lgx:
 ## Named the way the other modules on apps.vpavlin.xyz are — <name>-v<version>
 ## for the tag, <name>-<version>.lgx for the asset — so adding these to that
 ## repository's index later is a URL and nothing else.
-basecamp-publish: basecamp-lgx basecamp-core-lgx
-	@set -e; \
-	for lgx in $$(readlink -f result/*.lgx) $$(readlink -f result-core/*.lgx); do \
-	  name=$$(tar xzOf "$$lgx" manifest.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])'); \
-	  ver=$$(tar xzOf "$$lgx" manifest.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])'); \
-	  tag=$$name-v$$ver; \
-	  tmp=$$(mktemp -d); \
-	  cp "$$lgx" "$$tmp/$$name-$$ver.lgx"; \
-	  cp "$$lgx" "$$tmp/$$name.lgx"; \
-	  echo "==> publishing $$tag"; \
-	  gh release view "$$tag" >/dev/null 2>&1 \
-	    && gh release upload "$$tag" "$$tmp"/*.lgx --clobber \
-	    || gh release create "$$tag" "$$tmp"/*.lgx \
-	         --title "$$name $$ver" \
-	         --notes "A Basecamp package for shrooms. Install through Basecamp; the view and the core module are versioned separately and the view needs the core." ; \
-	  rm -rf "$$tmp"; \
-	  echo "    https://github.com/vpavlin/shrooms/releases/download/$$tag/$$name-$$ver.lgx"; \
-	done
-	@# Both packages in one call, and through the repository host's own
-	@# publisher rather than an index written here. See scripts/publish-lan.sh.
-	@./scripts/publish-lan.sh $$(readlink -f result/*.lgx) $$(readlink -f result-core/*.lgx)
+basecamp-publish:
+	./scripts/basecamp-publish.sh
 
 ## Build the .aar for the Android app. Container-based: gomobile needs a JDK,
 ## which the core does not, and the container pins the Go it builds with.
