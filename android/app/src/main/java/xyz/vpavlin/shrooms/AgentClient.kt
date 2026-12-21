@@ -28,6 +28,8 @@ data class AgentSession(
     val lastSeq: Long,
     /** When the last event happened, epoch millis; 0 if never. */
     val lastTime: Long = 0,
+    /** The owner's goal its current turn runs under, "" for none (ADR-096). */
+    val goal: String = "",
     val autoApprove: Boolean = false,
     /** Tokens of the model's context the conversation fills, and of how many. */
     val contextUsed: Long = 0,
@@ -285,6 +287,7 @@ class AgentClient(private val address: String) {
                 acceptCaged = s.optBoolean("accept_caged"),
                 freshByAgents = s.optBoolean("fresh_by_agents"),
                 whileWorking = s.optString("while_working"),
+                goal = s.optString("goal"),
                 acceptFilesFrom = s.optJSONArray("accept_files_from")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
                 acceptCagedFrom = s.optJSONArray("accept_caged_from")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
                 taskRequests = s.optJSONArray("task_requests")?.let { a ->
@@ -452,6 +455,18 @@ class AgentClient(private val address: String) {
     fun sendOutbox(session: String, to: String): String =
         JSONObject(request("POST", "/v1/sessions/${enc(session)}/outbox/send", JSONObject().put("to", to).toString(), 360_000))
             .optString("result")
+
+    /** The goals this machine's sessions lead (ADR-096), archived ones too. */
+    fun goals(): List<Goal> = Goal.list(JSONObject(request("GET", "/v1/goals", null)).optJSONArray("goals"))
+
+    /** The owner's word on a goal: take it on, confirm it done, reopen, decline. */
+    fun setGoalState(id: String, state: String, summary: String = "") {
+        request("POST", "/v1/goals/${enc(id)}/state", JSONObject().put("state", state).put("summary", summary).toString())
+    }
+
+    fun archiveGoal(id: String, on: Boolean) {
+        request("POST", "/v1/goals/${enc(id)}/archive", JSONObject().put("archived", on).toString())
+    }
 
     /** A session's routines (ADR-099), and why none runs, if none does. */
     fun routines(session: String): Pair<List<Routine>, String> {
