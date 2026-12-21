@@ -276,7 +276,10 @@ type Manager struct {
 	login logins
 	// Schedules are the sessions' calendars (schedule.go, ADR-064); nil
 	// when this machine runs none. checkRunner: tests, where checks run.
-	Schedules   *Schedules
+	Schedules *Schedules
+	// schedMu: one run at a time, the minute's tick or an owner's "run now",
+	// so neither loses the other's record of what its checks last printed.
+	schedMu     sync.Mutex
 	checkRunner func(ctx context.Context, s *Session, checks string) (string, error)
 	// Tests: the gateway's upstreams elsewhere, and its client (gateway.go).
 	upstreamBase func(name string) string

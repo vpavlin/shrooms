@@ -71,6 +71,7 @@ func Handler(log *slog.Logger, m *Manager, who Who) http.Handler {
 	mux.HandleFunc("GET /v1/schedule", h.scheduleAll)
 	mux.HandleFunc("POST /v1/sessions/{name}/schedule", h.scheduleSet)
 	mux.HandleFunc("DELETE /v1/sessions/{name}/schedule/{id}", h.scheduleRemove)
+	mux.HandleFunc("POST /v1/sessions/{name}/schedule/{id}/run", h.scheduleRunNow)
 	mux.HandleFunc("GET /v1/sessions/{name}/history", gzipped(h.history))
 	mux.HandleFunc("GET /v1/sessions/{name}/search", gzipped(h.search))
 	mux.HandleFunc("POST /v1/sessions/{name}/files", h.upload)
@@ -985,6 +986,22 @@ func (h *handler) scheduleSet(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Info("routine set", "session", s.Name(), "routine", rt.Title, "by", h.caller(r))
 	writeJSON(w, http.StatusOK, map[string]string{"id": id})
+}
+
+// scheduleRunNow is the owner's "run now": the routine runs at once, woken
+// whatever its checks print (ADR-099).
+func (h *handler) scheduleRunNow(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.session(w, r)
+	if !ok {
+		return
+	}
+	rec, err := h.m.ScheduleRunNow(s, r.PathValue("id"))
+	if err != nil {
+		fail(w, http.StatusConflict, err)
+		return
+	}
+	h.log.Info("routine run now", "session", s.Name(), "id", r.PathValue("id"), "by", h.caller(r), "result", rec.Result)
+	writeJSON(w, http.StatusOK, rec)
 }
 
 func (h *handler) scheduleRemove(w http.ResponseWriter, r *http.Request) {

@@ -473,6 +473,10 @@ class AgentClient(private val address: String) {
         return JSONObject(request("POST", "/v1/sessions/${enc(session)}/schedule", o.toString())).optString("id")
     }
 
+    /** Runs a routine now, whatever its check prints; its one-line result. */
+    fun runRoutineNow(session: String, id: String): String =
+        JSONObject(request("POST", "/v1/sessions/${enc(session)}/schedule/${enc(id)}/run", "")).optString("result")
+
     fun removeRoutine(session: String, id: String) {
         request("DELETE", "/v1/sessions/${enc(session)}/schedule/${enc(id)}", null)
     }

@@ -421,6 +421,8 @@ func (m *Manager) ScheduleTick(now time.Time) {
 
 func (m *Manager) scheduleSession(s *Session, cal SessionCalendar, now time.Time) {
 	sc := m.Schedules
+	m.schedMu.Lock()
+	defer m.schedMu.Unlock()
 	st := m.loadSchedule(s.Name())
 	defer m.saveSchedule(s.Name(), st)
 	state, err := sc.Cal.State(cal.Calendar)
@@ -491,12 +493,20 @@ func (m *Manager) scheduleSession(s *Session, cal SessionCalendar, now time.Time
 // runRoutine runs one occurrence: its checks, and the model if they saw
 // something new or it has none.
 func (m *Manager) runRoutine(s *Session, sc *Schedules, st *scheduleState, e CalEvent, now time.Time) RunRecord {
+	return m.runRoutineAs(s, sc, st, e, now, false)
+}
+
+// runRoutineAs runs one; asked is the owner's "run now": it wakes the session
+// even when the checks saw nothing new, outside quiet hours and past the day's
+// caps, as he asked for it. Who wrote the checks still decides whether they
+// run.
+func (m *Manager) runRoutineAs(s *Session, sc *Schedules, st *scheduleState, e CalEvent, now time.Time, asked bool) RunRecord {
 	rec := RunRecord{Ran: now, Changed: true}
 	day := now.Format("2006-01-02")
 	if st.Day != day {
 		st.Day, st.Wakes = day, 0
 	}
-	if sc.quiet(now) {
+	if sc.quiet(now) && !asked {
 		rec.Result = "quiet hours: not run"
 		return rec
 	}
@@ -525,7 +535,7 @@ func (m *Manager) runRoutine(s *Session, sc *Schedules, st *scheduleState, e Cal
 		}
 		h := sha256.Sum256([]byte(out))
 		sum := hex.EncodeToString(h[:])
-		if st.Outputs[e.ID] == sum {
+		if st.Outputs[e.ID] == sum && !asked {
 			rec.Changed = false
 			rec.Result = "checks ran: nothing changed"
 			return rec
@@ -538,17 +548,17 @@ func (m *Manager) runRoutine(s *Session, sc *Schedules, st *scheduleState, e Cal
 		rec.Result = "nothing to ask: no prompt"
 		return rec
 	}
-	if sc.MaxWakesPerDay > 0 && st.Wakes >= sc.MaxWakesPerDay {
+	if sc.MaxWakesPerDay > 0 && st.Wakes >= sc.MaxWakesPerDay && !asked {
 		rec.Result = fmt.Sprintf("not woken: %d runs today already", st.Wakes)
 		return rec
 	}
-	if limit := sc.MaxCostPerDay; limit > 0 {
+	if limit := sc.MaxCostPerDay; limit > 0 && !asked {
 		if spent := m.costToday(s.Name(), day); spent >= limit {
 			rec.Result = fmt.Sprintf("not woken: $%.2f spent today, the limit is $%.2f", spent, limit)
 			return rec
 		}
 	}
-	if c := e.number("maxCost"); c > 0 {
+	if c := e.number("maxCost"); c > 0 && !asked {
 		if spent := m.costToday(s.Name(), day); spent >= c {
 			rec.Result = fmt.Sprintf("not woken: $%.2f spent today, this routine's limit is $%.2f", spent, c)
 			return rec
@@ -562,9 +572,19 @@ func (m *Manager) runRoutine(s *Session, sc *Schedules, st *scheduleState, e Cal
 		if len(diff) > 6000 {
 			diff = diff[:6000] + "\n…(cut)"
 		}
-		text += "\n\nIts checks found this, which differs from last time:\n```\n" + diff + "\n```"
+		if asked {
+			text += "\n\nRun now, at your owner's asking. Its checks found this:\n```\n" + diff + "\n```"
+		} else {
+			text += "\n\nIts checks found this, which differs from last time:\n```\n" + diff + "\n```"
+		}
 	}
-	if _, err := s.SendID(text, "schedule", "sched-"+e.ID+"-"+now.UTC().Format("20060102T1504")); err != nil {
+	// A run's id is its routine and minute, so a tick seen twice sends it
+	// once; "run now" is asked for each time, to the second.
+	msgID := "sched-" + e.ID + "-" + now.UTC().Format("20060102T1504")
+	if asked {
+		msgID = "sched-" + e.ID + "-now-" + now.UTC().Format("20060102T150405.000")
+	}
+	if _, err := s.SendID(text, "schedule", msgID); err != nil {
 		rec.Result = "could not wake it: " + err.Error()
 		return rec
 	}
@@ -667,6 +687,40 @@ func LoadSchedules(path string, env []string) (*Schedules, error) {
 		"QT_QPA_PLATFORM=offscreen")
 	return &Schedules{Cal: &ScalaCtl{Bin: bin, Env: keep}, Owner: c.Owner, TZ: c.TZ, Sessions: c.Sessions,
 		MaxWakesPerDay: c.MaxWakesPerDay, MaxCostPerDay: c.MaxCostPerDay, QuietFrom: c.QuietFrom, QuietTo: c.QuietTo}, nil
+}
+
+// ScheduleRunNow runs one of a session's routines now, at its owner's asking
+// (ADR-099), and writes the run back as any other.
+func (m *Manager) ScheduleRunNow(s *Session, id string) (RunRecord, error) {
+	cal, err := m.calendarOf(s)
+	if err != nil {
+		return RunRecord{}, err
+	}
+	sc := m.Schedules
+	state, err := sc.Cal.State(cal.Calendar)
+	if err != nil {
+		return RunRecord{}, err
+	}
+	if why := sc.runnable(state, cal.Self); why != nil {
+		return RunRecord{}, fmt.Errorf("nothing in its schedule runs: %w", why)
+	}
+	for _, e := range state.Events {
+		if e.ID != id {
+			continue
+		}
+		m.schedMu.Lock()
+		st := m.loadSchedule(s.Name())
+		now := time.Now()
+		rec := m.runRoutineAs(s, sc, st, e, now, true)
+		rec.Occ = now
+		m.saveSchedule(s.Name(), st)
+		m.schedMu.Unlock()
+		if err := sc.Cal.PostRun(cal.Calendar, e.ID, rec); err != nil {
+			m.log.Warn("schedule: a run could not be written back", "session", s.Name(), "err", err)
+		}
+		return rec, nil
+	}
+	return RunRecord{}, fmt.Errorf("no routine %q", id)
 }
 
 // RunSchedules ticks every minute until ctx ends.

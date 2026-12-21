@@ -61,6 +61,10 @@ state, whenever the machine has no Scala; the apps show and edit them.**
    when they run next (`GET /v1/schedule`, one call per machine).
 6. **A run arrives as a turn from `schedule`**, headed `[scheduled: TITLE]`,
    not as the owner.
+7. **"Run now"** (the owner's, from the apps; not from a cage) runs a routine
+   at once and wakes the session whatever its check prints, outside quiet
+   hours and past the day's caps: he asked for it. Who wrote the checks still
+   decides whether they run.
 
 ## Consequences
 

@@ -117,6 +117,8 @@ fun RoutinesPanel(client: AgentClient, session: String, onChanged: (List<Routine
     var paused by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf<RoutineDraft?>(null) }
     var said by remember { mutableStateOf("") }
+    // What the last "run now" did, in one line.
+    var ran by remember { mutableStateOf("") }
     var round by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(round) {
@@ -137,6 +139,7 @@ fun RoutinesPanel(client: AgentClient, session: String, onChanged: (List<Routine
             style = MaterialTheme.typography.bodySmall, color = Palette.Ash)
         if (said.isNotEmpty()) Text(said, style = MaterialTheme.typography.labelSmall, color = Palette.Rust)
         if (paused.isNotEmpty()) Text("none runs: $paused", style = MaterialTheme.typography.labelSmall, color = Palette.Amber)
+        if (ran.isNotEmpty()) Text("ran now — $ran", style = MaterialTheme.typography.labelSmall, color = Palette.Phosphor)
         val d = draft
         if (d == null) {
             val rs = list
@@ -146,6 +149,14 @@ fun RoutinesPanel(client: AgentClient, session: String, onChanged: (List<Routine
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("⏱ " + r.title, style = MaterialTheme.typography.bodyMedium, color = if (r.enabled) Palette.Bone else Palette.Ash,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("run now", style = MaterialTheme.typography.labelSmall, color = Palette.Phosphor,
+                            modifier = Modifier.clickable {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { runCatching { client.runRoutineNow(session, r.id) } }
+                                        .onSuccess { said = ""; ran = "${r.title}: $it"; round++ }
+                                        .onFailure { said = "could not run it: ${it.message}" }
+                                }
+                            }.padding(6.dp))
                         Text("edit", style = MaterialTheme.typography.labelSmall, color = Palette.Sky,
                             modifier = Modifier.clickable { draft = Routines.draftOf(r) }.padding(6.dp))
                         Text(if (r.enabled) "pause" else "resume", style = MaterialTheme.typography.labelSmall, color = Palette.Ash,

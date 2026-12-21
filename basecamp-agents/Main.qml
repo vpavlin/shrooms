@@ -2801,6 +2801,15 @@ Item {
         d.enabled = on
         saveRoutine(d)
     }
+    // At once, whatever its check prints (ADR-099); its result in the line.
+    function runRoutineNow(r) {
+        if (!agentOpen) return
+        var rec = agentCall("agentPost", [agentOpen.address, routinePath() + "/" + encodeURIComponent(r.id) + "/run", ""])
+        if (rec === null) return
+        root.said = "routine " + r.title + ": " + (rec.result || "ran")
+        root.saidBad = !rec.woke
+        loadSessionRoutines()
+    }
     function removeRoutine(r) {
         if (!agentOpen) return
         if (agentCall("agentDelete", [agentOpen.address, routinePath() + "/" + encodeURIComponent(r.id)]) === null) return
@@ -4343,6 +4352,8 @@ Item {
                                 spacing: root.sz(10)
                                 Text { text: "⏱ " + rline.modelData.title; color: root.routineOn(rline.modelData) ? cBone : cAsh
                                        font.family: "monospace"; font.pixelSize: root.fs(12); Layout.fillWidth: true; elide: Text.ElideRight }
+                                Lnk { objectName: "routineRunNow"; text: "run now"; base: cPhosphor; font.pixelSize: root.fs(10)
+                                      onClicked: Qt.callLater(root.runRoutineNow, rline.modelData) }
                                 Lnk { text: "edit"; base: cSky; font.pixelSize: root.fs(10); onClicked: root.editRoutine(rline.modelData) }
                                 Lnk { text: root.routineOn(rline.modelData) ? "pause" : "resume"; base: cAsh; font.pixelSize: root.fs(10)
                                       onClicked: Qt.callLater(root.setRoutineOn, rline.modelData, !root.routineOn(rline.modelData)) }

@@ -125,3 +125,32 @@ func TestASessionsOwnRoutineWaitsForTheOwnerToRunItsChecks(t *testing.T) {
 		t.Error("saved by the owner, its checks should run")
 	}
 }
+
+// "Run now" wakes the session whatever its checks print, and is kept as a
+// run; a cage cannot ask for it.
+func TestRunNowWakesItWhateverItsChecksPrint(t *testing.T) {
+	m := newTestManager(t, t.TempDir())
+	m.Create("proj", t.TempDir())
+	s, _ := m.Get("proj")
+	m.Schedules = LocalSchedules(t.TempDir())
+	m.checkRunner = func(context.Context, *Session, string) (string, error) { return "the same every time", nil }
+	id, err := m.ScheduleSet(s, Routine{Title: "PRs", Start: time.Now().Add(24 * time.Hour), Freq: "daily", Prompt: "look", Checks: "./check.sh"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		rec, err := m.ScheduleRunNow(s, id)
+		if err != nil || !rec.Woke {
+			t.Fatalf("run %d: %+v %v", i, rec, err)
+		}
+	}
+	if got := messages(s); len(got) != 2 || !strings.Contains(got[1], "the same every time") {
+		t.Errorf("both runs woke it, with what the check printed: %q", got)
+	}
+	if runs := m.Schedules.Cal.(*LocalCalendar).Runs("proj", id); len(runs) != 2 {
+		t.Errorf("both kept: %+v", runs)
+	}
+	if isSchedule("/v1/sessions/proj/schedule/" + id + "/run") {
+		t.Error("a cage could run its routines now")
+	}
+}
