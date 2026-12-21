@@ -156,7 +156,10 @@ func (r Routine) event() (CalEvent, error) {
 func (m *Manager) calendarOf(s *Session) (SessionCalendar, error) {
 	sc := m.Schedules
 	if sc == nil || sc.Cal == nil {
-		return SessionCalendar{}, errors.New("this machine runs no schedules (no Scala here)")
+		return SessionCalendar{}, errors.New("this machine runs no schedules")
+	}
+	if sc.Local {
+		return SessionCalendar{Calendar: s.Name(), Self: localSelf(s.Name())}, nil
 	}
 	cal, ok := sc.Sessions[s.Name()]
 	if !ok {
@@ -165,25 +168,64 @@ func (m *Manager) calendarOf(s *Session) (SessionCalendar, error) {
 	return cal, nil
 }
 
+// RoutineView is a routine as the apps show it: when it runs next, and what
+// its last runs did.
+type RoutineView struct {
+	CalEvent
+	Next *time.Time  `json:"next,omitempty"`
+	Runs []RunRecord `json:"runs,omitempty"` // newest last; only where the agent keeps them (ADR-099)
+	// ChecksOff: its checks do not run, as the session wrote them outside a
+	// cage; the owner saving the routine lets them.
+	ChecksOff bool `json:"checks_off,omitempty"`
+}
+
 // ScheduleList is a session's routines, and why they do not run, if they do not.
-func (m *Manager) ScheduleList(s *Session) ([]CalEvent, string, error) {
+func (m *Manager) ScheduleList(s *Session) ([]RoutineView, string, error) {
 	cal, err := m.calendarOf(s)
 	if err != nil {
 		return nil, "", err
 	}
-	st, err := m.Schedules.Cal.State(cal.Calendar)
+	sc := m.Schedules
+	st, err := sc.Cal.State(cal.Calendar)
 	if err != nil {
 		return nil, "", err
 	}
 	paused := ""
-	if why := m.Schedules.runnable(st, cal.Self); why != nil {
+	if why := sc.runnable(st, cal.Self); why != nil {
 		paused = why.Error()
 	}
-	return st.Events, paused, nil
+	now := time.Now()
+	next := map[string]time.Time{}
+	if occs, err := sc.Cal.Due(cal.Calendar, now, now.AddDate(1, 0, 1), sc.TZ); err == nil {
+		for _, o := range occs {
+			if _, had := next[o.EventID]; !had {
+				next[o.EventID] = o.At
+			}
+		}
+	}
+	runs, _ := sc.Cal.(interface {
+		Runs(cal, eventID string) []RunRecord
+	})
+	caged := s.Info().Cage != nil
+	out := make([]RoutineView, 0, len(st.Events))
+	for _, e := range st.Events {
+		v := RoutineView{CalEvent: e, ChecksOff: e.text("checks") != "" && !caged && e.Author != sc.Owner}
+		if t, ok := next[e.ID]; ok {
+			v.Next = &t
+		}
+		if runs != nil {
+			v.Runs = runs.Runs(cal.Calendar, e.ID)
+		}
+		out = append(out, v)
+	}
+	return out, paused, nil
 }
 
-// ScheduleSet adds a routine to a session's calendar, or changes one.
-func (m *Manager) ScheduleSet(s *Session, r Routine) (string, error) {
+// ScheduleSet adds a routine to a session's calendar, or changes one. bySession
+// is the session's own schedule tool; otherwise its owner wrote it (the apps).
+// In Scala the change is signed as the session either way, which can tell them
+// apart no further than this agent can (ADR-099).
+func (m *Manager) ScheduleSet(s *Session, r Routine, bySession bool) (string, error) {
 	cal, err := m.calendarOf(s)
 	if err != nil {
 		return "", err
@@ -191,6 +233,10 @@ func (m *Manager) ScheduleSet(s *Session, r Routine) (string, error) {
 	e, err := r.event()
 	if err != nil {
 		return "", err
+	}
+	e.Author = m.Schedules.Owner
+	if bySession {
+		e.Author = cal.Self
 	}
 	return m.Schedules.Cal.Put(cal.Calendar, e)
 }
@@ -222,6 +268,9 @@ type Schedules struct {
 	MaxCostPerDay  float64
 	// QuietFrom and QuietTo are hours (0–23) when nothing runs; equal for none.
 	QuietFrom, QuietTo int
+	// Local: no Scala; every session has a calendar the agent keeps itself
+	// (schedulelocal.go, ADR-099), and Sessions is not used.
+	Local bool
 }
 
 // SessionCalendar is a session's calendar and its own address in it.
@@ -347,8 +396,14 @@ func (m *Manager) ScheduleTick(now time.Time) {
 		return
 	}
 	names := make([]string, 0, len(sc.Sessions))
-	for n := range sc.Sessions {
-		names = append(names, n)
+	if sc.Local {
+		for _, in := range m.List() {
+			names = append(names, in.Name)
+		}
+	} else {
+		for n := range sc.Sessions {
+			names = append(names, n)
+		}
 	}
 	sort.Strings(names)
 	for _, name := range names {
@@ -356,7 +411,11 @@ func (m *Manager) ScheduleTick(now time.Time) {
 		if !ok {
 			continue
 		}
-		m.scheduleSession(s, sc.Sessions[name], now)
+		cal, err := m.calendarOf(s)
+		if err != nil {
+			continue
+		}
+		m.scheduleSession(s, cal, now)
 	}
 }
 

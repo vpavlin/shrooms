@@ -67,6 +67,8 @@ func Handler(log *slog.Logger, m *Manager, who Who) http.Handler {
 	mux.HandleFunc("POST /v1/sessions/{name}/settings", h.update)
 	// Its schedule: its own Scala calendar (schedule.go, ADR-064).
 	mux.HandleFunc("GET /v1/sessions/{name}/schedule", h.scheduleList)
+	// Every session's, for the apps' overview of what runs when (ADR-099).
+	mux.HandleFunc("GET /v1/schedule", h.scheduleAll)
 	mux.HandleFunc("POST /v1/sessions/{name}/schedule", h.scheduleSet)
 	mux.HandleFunc("DELETE /v1/sessions/{name}/schedule/{id}", h.scheduleRemove)
 	mux.HandleFunc("GET /v1/sessions/{name}/history", gzipped(h.history))
@@ -937,6 +939,32 @@ func (h *handler) scheduleList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"routines": evs, "paused": paused})
 }
 
+// scheduleAll is every session's routines that the asker may see, with the
+// machine's name: one call per machine for the overview.
+func (h *handler) scheduleAll(w http.ResponseWriter, r *http.Request) {
+	type sessionRoutines struct {
+		Session  string        `json:"session"`
+		Routines []RoutineView `json:"routines"`
+		Paused   string        `json:"paused,omitempty"`
+	}
+	out := []sessionRoutines{}
+	for _, in := range h.m.List() {
+		if !h.visible(r, in.Name) {
+			continue
+		}
+		s, ok := h.m.Get(in.Name)
+		if !ok {
+			continue
+		}
+		evs, paused, err := h.m.ScheduleList(s)
+		if err != nil || len(evs) == 0 {
+			continue
+		}
+		out = append(out, sessionRoutines{Session: in.Name, Routines: evs, Paused: paused})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"machine": h.m.selfName(), "sessions": out})
+}
+
 func (h *handler) scheduleSet(w http.ResponseWriter, r *http.Request) {
 	s, ok := h.session(w, r)
 	if !ok {
@@ -947,7 +975,10 @@ func (h *handler) scheduleSet(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	id, err := h.m.ScheduleSet(s, rt)
+	// The session's own schedule tool says so, and a cage's proxy says so for
+	// it; the apps do not (ADR-099).
+	bySession := r.Header.Get(FromSessionHeader) == s.Name() || r.Header.Get(cagedHeader) != ""
+	id, err := h.m.ScheduleSet(s, rt, bySession)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return

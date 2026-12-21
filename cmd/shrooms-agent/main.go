@@ -135,6 +135,11 @@ func run() error {
 		m.Schedules = sc
 		log.Info("schedules", "sessions", len(sc.Sessions))
 		go m.RunSchedules(ctx)
+	} else {
+		// No Scala here: every session's routines are kept by the agent
+		// itself (ADR-099).
+		m.Schedules = agent.LocalSchedules(filepath.Join(*stateDir, "schedules"))
+		go m.RunSchedules(ctx)
 	}
 	if *mcp {
 		if self, err := os.Executable(); err == nil {
