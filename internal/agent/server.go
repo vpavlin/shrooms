@@ -104,6 +104,14 @@ func Handler(log *slog.Logger, m *Manager, who Who) http.Handler {
 	// Tasks (tasks.go): the apps' list, and the worker's word on one.
 	mux.HandleFunc("GET /v1/tasks", gzipped(h.tasksList))
 	mux.HandleFunc("POST /v1/tasks/{id}", h.taskUpdate)
+	mux.HandleFunc("GET /v1/goals", h.goalsHandler)
+	mux.HandleFunc("POST /v1/goals", h.goalsHandler)
+	mux.HandleFunc("GET /v1/goals/{id}", h.goal)
+	mux.HandleFunc("POST /v1/goals/{id}/status", h.goalStatus)
+	mux.HandleFunc("POST /v1/goals/{id}/state", h.goalState)
+	mux.HandleFunc("POST /v1/goals/{id}/tasks", h.goalTask)
+	mux.HandleFunc("POST /v1/goals/{id}/archive", h.goalArchive)
+	mux.HandleFunc("GET /v1/sessions/{name}/context", h.sessionContext)
 	// The asker's acknowledgement, as A2A's AckTask, for apps whose way to an
 	// agent is the /v1 API (Basecamp's core forwards nothing else).
 	mux.HandleFunc("POST /v1/tasks/{id}/ack", h.taskAck)
@@ -563,9 +571,49 @@ func (h *handler) message(w http.ResponseWriter, r *http.Request) {
 	}
 	// ID, from the device's outbox, makes sending again harmless: one
 	// already taken answers 200 {"duplicate":true} and is not sent twice.
-	var req struct{ Text, ID string }
+	var req struct{ Text, ID, Goal, Parent string }
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	// "Goal: …" from the owner is a goal (ADR-096), from any app; from an
+	// agent's session it is only words.
+	if rest, ok := goalPrefix(req.Text); ok {
+		if sender, _ := h.sender(r); sender == "" {
+			s.mu.Lock()
+			dup := s.seen(req.ID)
+			s.mu.Unlock()
+			if dup {
+				writeJSON(w, http.StatusOK, map[string]bool{"duplicate": true})
+				return
+			}
+			g, err := h.m.NewGoal(s, "", rest, "", h.caller(r), req.ID, false)
+			if err != nil {
+				fail(w, http.StatusConflict, err)
+				return
+			}
+			writeJSON(w, http.StatusAccepted, map[string]any{"goal": g})
+			return
+		}
+	}
+	// A note about a task this session asked runs under the goal that task
+	// served (ADR-096): said by the worker's agent, or, from an older one,
+	// found among the tasks this machine's goals recorded. Under the goal the
+	// session leads now, a reply to an earlier goal's task was reported to the
+	// wrong goal (bosgame-ab27/bosgame, 2026-12-17).
+	if link := h.m.noteGoal(s, req.Text, linkFrom(map[string]any{"shrooms/goal": req.Goal, "shrooms/parent": req.Parent})); link.Goal != "" {
+		s.mu.Lock()
+		dup := s.seen(req.ID)
+		s.mu.Unlock()
+		if dup {
+			writeJSON(w, http.StatusOK, map[string]bool{"duplicate": true})
+			return
+		}
+		if err := s.SendTurn(req.Text, h.caller(r), req.ID, link.Goal, link.Parent); err != nil {
+			fail(w, http.StatusConflict, err)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	dup, err := s.SendID(req.Text, h.caller(r), req.ID)

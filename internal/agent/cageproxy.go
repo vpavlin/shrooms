@@ -179,6 +179,77 @@ func (m *Manager) cageProxy(s *Session) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, ms)
 	})
+	// Goals (ADR-096): a status line or "proposed done" for the goal this
+	// session's turn runs under, on whichever machine keeps it; a goal
+	// proposed for this session. Never from a sealed cage, which finishes
+	// its own tasks and nothing else (ADR-045).
+	mux.HandleFunc("POST /goal/{op}", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		sealed := s.cage != nil && s.cage.Sealed
+		s.mu.Unlock()
+		if sealed {
+			fail(w, http.StatusForbidden, errors.New("a sealed cage reports through task_update, not goals (ADR-045)"))
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		if err != nil {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
+		ms, err := m.machines()
+		if err != nil || len(ms) == 0 {
+			fail(w, http.StatusBadGateway, fmt.Errorf("the machines on the mesh: %v", err))
+			return
+		}
+		switch op := r.PathValue("op"); op {
+		case "propose":
+			var req map[string]any
+			json.Unmarshal(body, &req)
+			if req == nil {
+				req = map[string]any{}
+			}
+			req["session"], req["proposed"] = s.Name(), true
+			body, _ = json.Marshal(req)
+			m.forward(w, r, ms[0].Addr, "/v1/goals", body, s.Name())
+		case "status", "state", "tasks":
+			goal := s.Context().Goal
+			// A goal named: one its turn runs under, or one it leads here.
+			var named struct{ Goal string }
+			json.Unmarshal(body, &named)
+			if named.Goal != "" && named.Goal != goal {
+				g, ok := m.goals.get(m.goalKey(named.Goal))
+				if !ok || g.Session != s.Name() {
+					fail(w, http.StatusForbidden, errors.New("a cage reports on the goal its turn runs under, or one its session leads"))
+					return
+				}
+				goal = g.ID
+			}
+			if goal == "" {
+				fail(w, http.StatusConflict, errors.New("this turn runs under no goal: there is nothing to update"))
+				return
+			}
+			if op == "tasks" {
+				// Its parent is what this turn runs under, as this agent knows it.
+				var req map[string]any
+				json.Unmarshal(body, &req)
+				if req == nil {
+					req = map[string]any{}
+				}
+				req["parent"] = s.Context().Parent
+				body, _ = json.Marshal(req)
+			}
+			name, local, _ := strings.Cut(goal, "/")
+			for _, mc := range ms {
+				if n, _, _ := strings.Cut(mc.Name, "."); n == name {
+					m.forward(w, r, mc.Addr, "/v1/goals/"+url.PathEscape(local)+"/"+op, body, s.Name())
+					return
+				}
+			}
+			fail(w, http.StatusBadGateway, fmt.Errorf("the machine that keeps goal %s is not on the mesh", goal))
+		default:
+			http.NotFound(w, r)
+		}
+	})
 	mux.HandleFunc("/peer/{addr}/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		addr, err := netip.ParseAddr(r.PathValue("addr"))
 		if err != nil {
@@ -254,7 +325,7 @@ func (m *Manager) cageProxy(s *Session) http.Handler {
 			path = "/v1/sessions/" + url.PathEscape(s.Name()) + "/" + tail
 		case rpc.Method == "SendMessage" || rpc.Method == "SendStreamingMessage":
 			// The asker, as this agent knows it, not as the cage says.
-			if body, err = nameAsker(body, self.Name+"/"+s.Name()); err != nil {
+			if body, err = nameAsker(body, self.Name+"/"+s.Name(), s.Context()); err != nil {
 				fail(w, http.StatusBadRequest, err)
 				return
 			}
@@ -264,8 +335,10 @@ func (m *Manager) cageProxy(s *Session) http.Handler {
 	return mux
 }
 
-// nameAsker writes shrooms/from into a SendMessage's message metadata.
-func nameAsker(body []byte, from string) ([]byte, error) {
+// nameAsker writes shrooms/from into a SendMessage's message metadata, and
+// the goal and parent of the turn that asks (ADR-096), whatever the cage
+// wrote there.
+func nameAsker(body []byte, from string, ctx TurnContext) ([]byte, error) {
 	var req map[string]any
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, err
@@ -280,6 +353,14 @@ func nameAsker(body []byte, from string) ([]byte, error) {
 		meta = map[string]any{}
 	}
 	meta["shrooms/from"] = from
+	delete(meta, "shrooms/goal")
+	delete(meta, "shrooms/parent")
+	if ctx.Goal != "" {
+		meta["shrooms/goal"] = ctx.Goal
+	}
+	if ctx.Parent != "" {
+		meta["shrooms/parent"] = ctx.Parent
+	}
 	msg["metadata"] = meta
 	return json.Marshal(req)
 }

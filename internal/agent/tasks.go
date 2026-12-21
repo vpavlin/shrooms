@@ -37,6 +37,10 @@ type Task struct {
 	AskerAddr    string   `json:"asker_addr,omitempty"`
 	AskerSession string   `json:"asker_session,omitempty"`
 	Refs         []string `json:"refs,omitempty"` // tasks this one follows on from (A2A referenceTaskIds)
+	// The goal it serves and the task or goal it was asked from, both as the
+	// mesh names them (ADR-096): shrooms/goal and shrooms/parent.
+	Goal   string `json:"goal,omitempty"`
+	Parent string `json:"parent,omitempty"`
 	// CagedFrom is a caged sender, MACHINE/SESSION as its own agent says it,
 	// for a task held until the owner allows that sender (cagedasks.go).
 	CagedFrom string    `json:"caged_from,omitempty"`
@@ -156,24 +160,28 @@ func (st *taskStore) list(session string) []Task {
 // taskHeader is what the session reads before the request: which task it is
 // and how to finish it. Written by the agent, not a model.
 func taskHeader(t Task) string {
+	goal := ""
+	if t.Goal != "" {
+		goal = fmt.Sprintf("\n[Part of the owner's goal %s: when something changes, post a line with the shrooms tool goal_update.]", t.Goal)
+	}
 	return fmt.Sprintf("[shrooms task %s from %s]\n%s\n\n"+
 		"[This is a task: it stays open until you finish it. When it is done, call the shrooms tool task_update "+
 		"with task %q, state \"done\" and a short summary of the result. If you need an answer from the asker to go on, "+
 		"call it with state \"blocked\" and your question; if you cannot or will not do it, state \"failed\" and why. "+
 		"If you stop before any of these, you will be reminded.]",
-		t.ID, t.From, t.Request, t.ID)
+		t.ID, t.From, t.Request, t.ID) + goal
 }
 
 // Submit records a task asked of session s, and starts it if the session is
 // free, else queues it. A messageId seen before is the same task.
-func (m *Manager) Submit(s *Session, messageID, from, text, title string, refs []string) (Task, error) {
+func (m *Manager) Submit(s *Session, messageID, from, text, title string, refs []string, link TurnContext) (Task, error) {
 	id := s.Name() + ":" + messageID
 	if t, ok := m.tasks.get(id); ok {
 		return t, nil
 	}
 	now := time.Now()
 	t := &Task{ID: id, Session: s.Name(), MessageID: messageID, From: from, Request: text, Title: title, Refs: refs,
-		Created: now, Updated: now, State: taskSubmitted}
+		Goal: link.Goal, Parent: link.Parent, Created: now, Updated: now, State: taskSubmitted}
 	m.tasks.mu.Lock()
 	m.tasks.tasks[id] = t
 	err := m.tasks.save()
@@ -246,7 +254,9 @@ func (m *Manager) dispatch(s *Session) {
 	} else {
 		text, mid = taskHeader(*next), next.MessageID
 	}
-	_, err := s.SendID(text, next.From, mid)
+	// The turn runs under the task's goal, and asks made in it come from
+	// this task (ADR-096).
+	err := s.SendTurn(text, next.From, mid, next.Goal, m.globalID(next.ID))
 	m.tasks.change(next.ID, func(t *Task) error {
 		if err != nil {
 			t.State, t.Summary = taskFailed, "could not be sent to the session: "+err.Error()
