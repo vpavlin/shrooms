@@ -56,6 +56,8 @@ data class AgentSession(
     val acceptCagedFrom: List<String> = emptyList(),
     /** Whether other agents may start it on a fresh conversation with a task (ADR-072). */
     val freshByAgents: Boolean = false,
+    /** What a message sent while it works does: "steer" or "queue"; "" where its harness cannot steer (ADR-097). */
+    val whileWorking: String = "",
     /** Tasks from other caged agents, held until the owner allows or declines them. */
     val taskRequests: List<TaskRequest> = emptyList(),
     /** Who it takes files from: MACHINE/SESSION, or a whole machine (ADR-048). */
@@ -282,6 +284,7 @@ class AgentClient(private val address: String) {
                 limited = Limited.parse(s.optJSONObject("limited")),
                 acceptCaged = s.optBoolean("accept_caged"),
                 freshByAgents = s.optBoolean("fresh_by_agents"),
+                whileWorking = s.optString("while_working"),
                 acceptFilesFrom = s.optJSONArray("accept_files_from")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
                 acceptCagedFrom = s.optJSONArray("accept_caged_from")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
                 taskRequests = s.optJSONArray("task_requests")?.let { a ->
@@ -617,6 +620,11 @@ class AgentClient(private val address: String) {
     /** Whether other agents may start it fresh with a task (ADR-072); only its owner sets this. */
     fun setFreshByAgents(session: String, on: Boolean) {
         request("POST", "/v1/sessions/${enc(session)}/settings", JSONObject().put("fresh_by_agents", on).toString())
+    }
+
+    /** What a message sent while it works does: "steer" (in at its next step) or "queue" (after its turn), ADR-097. */
+    fun setWhileWorking(session: String, how: String) {
+        request("POST", "/v1/sessions/${enc(session)}/settings", JSONObject().put("while_working", how).toString())
     }
 
     /** Ends the session's process, stuck or not, and starts it again on the same conversation. */

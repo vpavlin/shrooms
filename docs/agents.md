@@ -351,6 +351,7 @@ cage):
 | `starred` | listed first, on every device |
 | `keep_running` | never stopped as idle, started again when it ends |
 | `fresh_by_agents` | other agents may start it on a fresh conversation with a task marked `shrooms/fresh` (ADR-072); off by default, set only by its owner |
+| `while_working` | what a message sent while it works does (ADR-097): `steer`, in at its next step (the default), or `queue`, after its turn. Only where the harness steers (pi; `caps.steer`); set with `POST /v1/sessions/{name}/settings` `{"while_working": "steer"|"queue"}`, refused elsewhere |
 | `meshes` | the meshes it is there for; absent for all of them (Sessions per mesh) |
 | `accept_caged`, `accept_caged_from` | whether it takes tasks from every caged agent, and the caged agents it takes them from by name (MACHINE/SESSION or MACHINE/*) |
 | `task_requests` | `[{task, from, title?, at}]`: tasks held from caged agents it does not take tasks from, until the owner allows or declines them (ADR-070) |

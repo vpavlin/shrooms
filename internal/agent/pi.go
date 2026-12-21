@@ -31,7 +31,7 @@ func (Pi) Bin() string   { return "pi" }
 
 // Caps: pi runs its tools without asking — there is nothing to approve — and
 // its conversations are not offered for taking over (yet).
-func (Pi) Caps() Caps { return Caps{} }
+func (Pi) Caps() Caps { return Caps{Steer: true} }
 
 func (p Pi) Args(o StartOptions) []string {
 	args := []string{"--mode", "rpc"}
@@ -192,6 +192,26 @@ type piCodec struct {
 	failed    bool     // the turn ended in an error or was aborted
 	sent      []string // prompts written and not yet seen back as pi's user messages
 	ui        map[string]piDialog
+	followUp  bool // a message sent mid-turn waits for the turn's end (ADR-097)
+	ranOut    bool // this turn ran out of output before it answered
+}
+
+// TakeRanOut is whether the turn just ended ran out of output before a word
+// of answer or a tool call, and forgets it.
+func (c *piCodec) TakeRanOut() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r := c.ranOut
+	c.ranOut = false
+	return r
+}
+
+// SetSteer: a message sent while pi works goes in at its next step (steer),
+// or waits for the turn to end (follow-up).
+func (c *piCodec) SetSteer(on bool) {
+	c.mu.Lock()
+	c.followUp = !on
+	c.mu.Unlock()
 }
 
 func (c *piCodec) Start() []any {
@@ -202,13 +222,18 @@ func (c *piCodec) Turn(text string) []any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sent = append(c.sent, text)
-	// Always as a follow-up: sent while pi is working it would be refused,
-	// queued it is taken up when the turn ends — what a message sent mid-turn
-	// does with Claude Code — and an idle pi starts it at once (pi 1.0.0).
-	// Not only when a turn is known to run: pi retrying a 429 between
+	// Always with a streamingBehavior: sent while pi is working without one
+	// it would be refused, and an idle pi starts it at once either way (pi
+	// 1.0.0). Not only when a turn is known to run: pi retrying a 429 between
 	// agent_end and its next attempt refused one ("Agent is already
-	// processing", Jimmy, 2026-10-07).
-	return []any{map[string]any{"type": "prompt", "message": text, "streamingBehavior": "followUp"}}
+	// processing", Jimmy, 2026-10-07). Steer by default (ADR-097): queued, a
+	// correction waited for the whole turn to end while pi went on the wrong
+	// way, and the only way to reach it sooner was stop.
+	how := "steer"
+	if c.followUp {
+		how = "followUp"
+	}
+	return []any{map[string]any{"type": "prompt", "message": text, "streamingBehavior": how}}
 }
 
 func (c *piCodec) Interrupt() []any { return []any{map[string]string{"type": "abort"}} }
@@ -428,6 +453,7 @@ func (c *piCodec) Decode(line json.RawMessage) []json.RawMessage {
 			// show, twice, and the person saw a session that never answered.
 			if m.StopReason == "length" && !answers(content) {
 				c.failed = true
+				c.ranOut = true
 				content = append(content, map[string]any{"type": "text", "text": fmt.Sprintf(
 					"error: the model used all its output (%d tokens) before it answered, so nothing was said. "+
 						"Send it again; if it happens again, start a fresh conversation or switch to another model.", m.Usage.Output)})

@@ -107,6 +107,10 @@ type Info struct {
 	// FreshByAgents: other agents may start it on a fresh conversation
 	// (ADR-072).
 	FreshByAgents bool `json:"fresh_by_agents"`
+	// WhileWorking is what a message sent while it works does: "steer" (in
+	// at its next step) or "queue" (after the turn); empty where its harness
+	// cannot steer (ADR-097).
+	WhileWorking string `json:"while_working,omitempty"`
 	// AcceptFilesFrom: the agents it takes files from, MACHINE/SESSION or
 	// MACHINE/*; FileRequests, those refused lately, for the apps to offer
 	// (drop.go).
@@ -181,6 +185,8 @@ type Session struct {
 	meshes          []string  // the meshes it is there for; none is all (meshes.go)
 	modelSet        string    // the model chosen for it; "" for its harness's default
 	freshByAgents   bool      // other agents may start it fresh (ADR-072)
+	queueWorking    bool      // messages sent while it works wait for the turn's end (ADR-097); steer otherwise
+	autoContinues   int       // turns sent by themselves in a row after one ran out of output
 	skills          []Skill   // what it is good at, as its owner set it (roles.go)
 	duties          []string  // what it owns and may do without asking
 	turns           uint64
@@ -314,6 +320,7 @@ type record struct {
 	AcceptFiles     []string `json:"accept_files_from,omitempty"`
 	AcceptCagedFrom []string `json:"accept_caged_from,omitempty"`
 	FreshByAgents   bool     `json:"fresh_by_agents,omitempty"`
+	QueueWorking    bool     `json:"queue_while_working,omitempty"`
 	Meshes          []string `json:"meshes,omitempty"`
 	ModelSet        string   `json:"model_setting,omitempty"`
 	Skills          []Skill  `json:"skills,omitempty"`
@@ -362,6 +369,7 @@ func NewManager(ctx context.Context, log *slog.Logger, stateDir, claudeBin strin
 			s.meshes = r.Meshes
 			s.modelSet = r.ModelSet
 			s.freshByAgents = r.FreshByAgents
+			s.queueWorking = r.QueueWorking
 			s.skills, s.duties = r.Skills, r.Duties
 			s.loadEvents()
 			m.sessions[r.Name] = s
@@ -495,7 +503,7 @@ func (m *Manager) save() error {
 	for _, s := range m.sessions {
 		s.mu.Lock()
 		r := record{Name: s.Name(), Dir: s.dir, ConvID: s.convID, AutoApprove: s.autoApprove, Starred: s.starred,
-			KeepRunning: s.keepRunning, Cage: s.cage, AcceptCaged: s.acceptCaged, AcceptFiles: s.acceptFiles, AcceptCagedFrom: s.acceptCagedFrom, Meshes: s.meshes, ModelSet: s.modelSet, FreshByAgents: s.freshByAgents,
+			KeepRunning: s.keepRunning, Cage: s.cage, AcceptCaged: s.acceptCaged, AcceptFiles: s.acceptFiles, AcceptCagedFrom: s.acceptCagedFrom, Meshes: s.meshes, ModelSet: s.modelSet, FreshByAgents: s.freshByAgents, QueueWorking: s.queueWorking,
 			Skills: s.skills, Duties: s.duties}
 		if s.harness.Name() != "claude" {
 			r.Harness = s.harness.Name()
@@ -734,7 +742,7 @@ func (s *Session) Info() Info {
 		Running: s.proc != nil, LastSeq: s.seq, AutoApprove: s.autoApprove,
 		ContextUsed: s.ctxUsed, ContextWindow: s.ctxWindow, Preview: s.preview, Model: s.model,
 		Harness: s.harness.Name(), Caps: s.harness.Caps(), Starred: s.starred, Turns: s.turns,
-		KeepRunning: s.keepRunning, AcceptCaged: s.acceptsCaged(), FreshByAgents: s.freshByAgents,
+		KeepRunning: s.keepRunning, AcceptCaged: s.acceptsCaged(), FreshByAgents: s.freshByAgents, WhileWorking: s.whileWorking(),
 		AcceptFilesFrom: append([]string(nil), s.acceptFiles...), FileRequests: append([]FileAsk(nil), s.fileAsks...),
 		AcceptCagedFrom: append([]string(nil), s.acceptCagedFrom...),
 		Meshes:          append([]string(nil), s.meshes...), ModelSetting: s.modelSet, TokensPerSecond: s.tokRate,
@@ -1090,6 +1098,9 @@ func (s *Session) send(text, by string, extra map[string]any) error {
 	if err := s.ensureRunning(); err != nil {
 		return err
 	}
+	if st, ok := s.proc.codec.(steerable); ok {
+		st.SetSteer(!s.queueWorking)
+	}
 	if err := s.proc.writeAll(s.proc.codec.Turn(text)); err != nil {
 		return err
 	}
@@ -1393,6 +1404,9 @@ func (s *Session) read(p *proc) {
 				s.m.log.Warn("could not auto-approve", "session", s.Name(), "err", err)
 			}
 		}
+		if head.Type == "result" {
+			s.afterTurn(p)
+		}
 		s.mu.Unlock()
 	}
 	<-p.done
@@ -1417,6 +1431,30 @@ func (s *Session) read(p *proc) {
 	}
 	s.state = Idle
 	s.record("stopped", "", map[string]string{"reason": reason})
+}
+
+// afterTurn continues a turn that ran out of output before it answered, by
+// itself, up to maxAutoContinues in a row; a turn that answered resets the
+// count. Called with s.mu held, with the turn's result just recorded.
+func (s *Session) afterTurn(p *proc) {
+	r, ok := p.codec.(ranOutReporter)
+	if !ok {
+		return
+	}
+	if !r.TakeRanOut() {
+		s.autoContinues = 0
+		return
+	}
+	if s.autoContinues >= maxAutoContinues || len(s.queued) > 0 {
+		s.autoContinues = 0
+		return
+	}
+	s.autoContinues++
+	if err := s.send(autoContinueText, "auto-continue", nil); err != nil {
+		s.m.log.Warn("could not continue a turn that ran out of output", "session", s.Name(), "err", err)
+		return
+	}
+	s.m.log.Info("continued a turn that ran out of output", "session", s.Name(), "time", s.autoContinues)
 }
 
 // partial passes reply text on to listeners as it is written. Only text: the
