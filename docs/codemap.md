@@ -16,7 +16,8 @@ not described. That they are all here is checked; what they say is not.
 | `assets/` | Logos and icons, and the scripts that draw them. |
 | `basecamp/` | The Shrooms Basecamp view (`Main.qml`) and what it is built from. |
 | `basecamp-agents/` | The Shrooms Agents Basecamp view; it also answers other apps' requests for AI (ADR-084). |
-| `basecamp-agents/core/` | `shrooms_agents_core`, the C++ module behind the Agents view: it reaches the agents, and serves `ai-session/1` (ADR-084). |
+| `basecamp-agents/agentbin/` | The agent, static, as a library of data `shrooms_agents_core` links and runs where no agent answers, so Basecamp alone runs agents (ADR-094). |
+| `basecamp-agents/core/` | `shrooms_agents_core`, the C++ module behind the Agents view: it reaches the agents, starts the one it ships where none runs, and serves `ai-session/1` (ADR-084, ADR-094). |
 | `basecamp-agents/test/` | Its QML harness, and its core's check against a stand-in agent. |
 | `basecamp/core/` | `shrooms_core`, the C++ module behind the Shrooms view: it reaches the daemon. |
 | `basecamp/test/` | The views' test harnesses, run by `check.sh` in CI. |

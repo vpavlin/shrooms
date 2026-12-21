@@ -50,9 +50,12 @@ const (
 
 // Info is a session as the list shows it.
 type Info struct {
-	Name     string    `json:"name"`
-	Dir      string    `json:"dir"`
-	State    State     `json:"state"`
+	Name  string `json:"name"`
+	Dir   string `json:"dir"`
+	State State  `json:"state"`
+	// Goal is the owner's goal its current turn runs under, so the apps can
+	// say a permission prompt waits on the owner for that goal (ADR-096).
+	Goal     string    `json:"goal,omitempty"`
 	Pending  int       `json:"pending"`
 	Running  bool      `json:"running"`
 	LastSeq  uint64    `json:"last_seq"`
@@ -104,6 +107,10 @@ type Info struct {
 	// FreshByAgents: other agents may start it on a fresh conversation
 	// (ADR-072).
 	FreshByAgents bool `json:"fresh_by_agents"`
+	// WhileWorking is what a message sent while it works does: "steer" (in
+	// at its next step) or "queue" (after the turn); empty where its harness
+	// cannot steer (ADR-097).
+	WhileWorking string `json:"while_working,omitempty"`
 	// AcceptFilesFrom: the agents it takes files from, MACHINE/SESSION or
 	// MACHINE/*; FileRequests, those refused lately, for the apps to offer
 	// (drop.go).
@@ -147,6 +154,13 @@ type Session struct {
 	proc     *proc
 	lastUsed time.Time
 
+	// Goals (ADR-096): the goal this session leads, if any; what its current
+	// turn runs under, which the tasks it asks carry; and what the next turn
+	// will, set by SendTurn.
+	lead string
+	turn TurnContext
+	next *TurnContext
+
 	autoApprove bool
 	starred     bool
 	keepRunning bool
@@ -171,6 +185,8 @@ type Session struct {
 	meshes          []string  // the meshes it is there for; none is all (meshes.go)
 	modelSet        string    // the model chosen for it; "" for its harness's default
 	freshByAgents   bool      // other agents may start it fresh (ADR-072)
+	queueWorking    bool      // messages sent while it works wait for the turn's end (ADR-097); steer otherwise
+	autoContinues   int       // turns sent by themselves in a row after one ran out of output
 	skills          []Skill   // what it is good at, as its owner set it (roles.go)
 	duties          []string  // what it owns and may do without asking
 	turns           uint64
@@ -217,6 +233,7 @@ type Manager struct {
 	// tasks are the work asked of this machine's sessions (tasks.go), and
 	// nudges how often each session was reminded of them (supervise.go).
 	tasks  *taskStore
+	goals  *goalStore
 	nudges nudgeRate
 	// credits are pay-as-you-go keys' standing (credits.go).
 	credits struct {
@@ -255,6 +272,8 @@ type Manager struct {
 	agentAt  func(netip.Addr) string // tests: where an agent is
 	// One renewal of the owner's Claude login at a time (claudeLogin).
 	loginMu sync.Mutex
+	// login: logging this machine's Claude Code in from the apps (login.go).
+	login logins
 	// Schedules are the sessions' calendars (schedule.go, ADR-064); nil
 	// when this machine runs none. checkRunner: tests, where checks run.
 	Schedules   *Schedules
@@ -301,6 +320,7 @@ type record struct {
 	AcceptFiles     []string `json:"accept_files_from,omitempty"`
 	AcceptCagedFrom []string `json:"accept_caged_from,omitempty"`
 	FreshByAgents   bool     `json:"fresh_by_agents,omitempty"`
+	QueueWorking    bool     `json:"queue_while_working,omitempty"`
 	Meshes          []string `json:"meshes,omitempty"`
 	ModelSet        string   `json:"model_setting,omitempty"`
 	Skills          []Skill  `json:"skills,omitempty"`
@@ -349,6 +369,7 @@ func NewManager(ctx context.Context, log *slog.Logger, stateDir, claudeBin strin
 			s.meshes = r.Meshes
 			s.modelSet = r.ModelSet
 			s.freshByAgents = r.FreshByAgents
+			s.queueWorking = r.QueueWorking
 			s.skills, s.duties = r.Skills, r.Duties
 			s.loadEvents()
 			m.sessions[r.Name] = s
@@ -356,6 +377,15 @@ func NewManager(ctx context.Context, log *slog.Logger, stateDir, claudeBin strin
 	}
 	if m.tasks, err = openTaskStore(stateDir); err != nil {
 		return nil, err
+	}
+	if m.goals, err = openGoalStore(stateDir); err != nil {
+		return nil, err
+	}
+	// The goals each session leads, as they were (ADR-096).
+	for _, g := range m.goals.list() {
+		if s, ok := m.sessions[g.Session]; ok && (g.State == GoalWorking || g.State == GoalProposedDone) && s.lead == "" {
+			s.lead = g.ID
+		}
 	}
 	// Cleared working directories past their keeping (ADR-072).
 	m.pruneArchive(time.Now())
@@ -395,6 +425,10 @@ type HarnessInfo struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
 	Caps  Caps   `json:"caps"`
+	// CagedOnly: not installed on this machine, offered because a cage
+	// brings its own (pi, from the workbench image; ADR-094). A machine with
+	// only Basecamp and podman runs pi this way.
+	CagedOnly bool `json:"caged_only,omitempty"`
 }
 
 // Harnesses lists those this machine can run, Claude Code first.
@@ -403,7 +437,7 @@ func (m *Manager) Harnesses() []HarnessInfo {
 	defer m.mu.Unlock()
 	out := []HarnessInfo{}
 	for _, h := range m.harnesses {
-		out = append(out, HarnessInfo{Name: h.Name(), Title: h.Title(), Caps: h.Caps()})
+		out = append(out, HarnessInfo{Name: h.Name(), Title: h.Title(), Caps: h.Caps(), CagedOnly: m.bins[h.Name()] == ""})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if (out[i].Name == "claude") != (out[j].Name == "claude") {
@@ -469,7 +503,7 @@ func (m *Manager) save() error {
 	for _, s := range m.sessions {
 		s.mu.Lock()
 		r := record{Name: s.Name(), Dir: s.dir, ConvID: s.convID, AutoApprove: s.autoApprove, Starred: s.starred,
-			KeepRunning: s.keepRunning, Cage: s.cage, AcceptCaged: s.acceptCaged, AcceptFiles: s.acceptFiles, AcceptCagedFrom: s.acceptCagedFrom, Meshes: s.meshes, ModelSet: s.modelSet, FreshByAgents: s.freshByAgents,
+			KeepRunning: s.keepRunning, Cage: s.cage, AcceptCaged: s.acceptCaged, AcceptFiles: s.acceptFiles, AcceptCagedFrom: s.acceptCagedFrom, Meshes: s.meshes, ModelSet: s.modelSet, FreshByAgents: s.freshByAgents, QueueWorking: s.queueWorking,
 			Skills: s.skills, Duties: s.duties}
 		if s.harness.Name() != "claude" {
 			r.Harness = s.harness.Name()
@@ -535,6 +569,9 @@ func (m *Manager) CreateCaged(name, dir, harness string, cage *Cage) (Info, erro
 	}
 	if _, ok := m.sessions[name]; ok {
 		return Info{}, fmt.Errorf("there is already a session called %q", name)
+	}
+	if cage == nil && m.bins[harness] == "" {
+		return Info{}, fmt.Errorf("%s is not installed on this machine: it runs here only in a cage, which brings its own", harness)
 	}
 	if cage != nil {
 		// Before the podman check: whether a harness can be caged at all does
@@ -701,11 +738,11 @@ func (s *Session) Info() Info {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	in := Info{TaskRequests: asks, Name: s.Name(), Dir: s.dir, State: s.state, Pending: len(s.pending),
+	in := Info{TaskRequests: asks, Name: s.Name(), Dir: s.dir, State: s.state, Pending: len(s.pending), Goal: s.turn.Goal,
 		Running: s.proc != nil, LastSeq: s.seq, AutoApprove: s.autoApprove,
 		ContextUsed: s.ctxUsed, ContextWindow: s.ctxWindow, Preview: s.preview, Model: s.model,
 		Harness: s.harness.Name(), Caps: s.harness.Caps(), Starred: s.starred, Turns: s.turns,
-		KeepRunning: s.keepRunning, AcceptCaged: s.acceptsCaged(), FreshByAgents: s.freshByAgents,
+		KeepRunning: s.keepRunning, AcceptCaged: s.acceptsCaged(), FreshByAgents: s.freshByAgents, WhileWorking: s.whileWorking(),
 		AcceptFilesFrom: append([]string(nil), s.acceptFiles...), FileRequests: append([]FileAsk(nil), s.fileAsks...),
 		AcceptCagedFrom: append([]string(nil), s.acceptCagedFrom...),
 		Meshes:          append([]string(nil), s.meshes...), ModelSetting: s.modelSet, TokensPerSecond: s.tokRate,
@@ -1023,6 +1060,7 @@ func (s *Session) SendID(text, by, id string) (duplicate bool, err error) {
 // message that came after one.
 type queuedTurn struct {
 	id, by, text string
+	goal         string // a voice note that said "Goal …": the goal made of it (ADR-096)
 	voice        string // the recording, for a voice note
 	ready        bool   // text is what to send
 	failed       error  // the voice note could not be transcribed
@@ -1036,6 +1074,9 @@ func (s *Session) drain() {
 		s.queued = s.queued[1:]
 		err := t.failed
 		if err == nil {
+			if t.goal != "" {
+				s.next = &TurnContext{Goal: t.goal, Parent: t.goal}
+			}
 			err = s.send(t.text, t.by, map[string]any{"id": t.id, "voice": t.voice})
 		}
 		switch {
@@ -1057,10 +1098,17 @@ func (s *Session) send(text, by string, extra map[string]any) error {
 	if err := s.ensureRunning(); err != nil {
 		return err
 	}
+	if st, ok := s.proc.codec.(steerable); ok {
+		st.SetSteer(!s.queueWorking)
+	}
 	if err := s.proc.writeAll(s.proc.codec.Turn(text)); err != nil {
 		return err
 	}
+	s.takeTurn()
 	data := map[string]any{"text": text}
+	if s.turn.Goal != "" {
+		data["goal"] = s.turn.Goal
+	}
 	for k, v := range extra {
 		if v != "" && v != nil {
 			data[k] = v
@@ -1134,8 +1182,20 @@ func (s *Session) transcribe(path, by, id string, stt *Transcriber) {
 		if err == nil && strings.TrimSpace(text) == "" {
 			err = errors.New("nothing was heard in it")
 		}
+		// "Goal, …" said first makes it a goal, as "Goal: …" typed does
+		// (ADR-096): its first turn is the rest of what was said.
+		var g *Goal
+		if rest, ok := spokenGoal(text); err == nil && ok && s.m.goals != nil {
+			if made, gerr := s.m.storeGoal(s.Name(), "", rest, "", by, false); gerr == nil {
+				g, text = made, goalHeader(*made)+rest
+			}
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if g != nil {
+			s.record("goal", by, map[string]string{"id": g.ID, "title": g.Title, "state": g.State})
+			s.lead, t.goal = g.ID, g.ID
+		}
 		if err != nil {
 			t.failed = err
 		} else {
@@ -1344,6 +1404,9 @@ func (s *Session) read(p *proc) {
 				s.m.log.Warn("could not auto-approve", "session", s.Name(), "err", err)
 			}
 		}
+		if head.Type == "result" {
+			s.afterTurn(p)
+		}
 		s.mu.Unlock()
 	}
 	<-p.done
@@ -1368,6 +1431,30 @@ func (s *Session) read(p *proc) {
 	}
 	s.state = Idle
 	s.record("stopped", "", map[string]string{"reason": reason})
+}
+
+// afterTurn continues a turn that ran out of output before it answered, by
+// itself, up to maxAutoContinues in a row; a turn that answered resets the
+// count. Called with s.mu held, with the turn's result just recorded.
+func (s *Session) afterTurn(p *proc) {
+	r, ok := p.codec.(ranOutReporter)
+	if !ok {
+		return
+	}
+	if !r.TakeRanOut() {
+		s.autoContinues = 0
+		return
+	}
+	if s.autoContinues >= maxAutoContinues || len(s.queued) > 0 {
+		s.autoContinues = 0
+		return
+	}
+	s.autoContinues++
+	if err := s.send(autoContinueText, "auto-continue", nil); err != nil {
+		s.m.log.Warn("could not continue a turn that ran out of output", "session", s.Name(), "err", err)
+		return
+	}
+	s.m.log.Info("continued a turn that ran out of output", "session", s.Name(), "time", s.autoContinues)
 }
 
 // partial passes reply text on to listeners as it is written. Only text: the

@@ -2124,6 +2124,16 @@ func (m *Mesh) handle(ev waku.Event) {
 		return
 	}
 
+	// Ours by topic before anything is opened (ADR-095). Every event on the
+	// shard reaches every mesh this daemon runs — other applications' traffic,
+	// and our other meshes' — and each used to pay some thirty failed opens
+	// below, the same epoch keys tried once per kind. Every message of ours
+	// goes out on the current topic (send), so one outside the window is
+	// nobody's we can read.
+	if !ownTopic(m.nk, msg.ContentTopic, now) {
+		return
+	}
+
 	// Try every epoch in the window: a peer whose clock differs will have
 	// sealed under a neighbouring key.
 	e := topic.Epoch(now)
@@ -2781,4 +2791,15 @@ func (m *Mesh) refreshHosts() {
 	if changed {
 		m.log.Info("updated /etc/hosts", "entries", len(entries))
 	}
+}
+
+// ownTopic is whether a content topic is one of this mesh's, in the window of
+// epochs a peer's clock may be on.
+func ownTopic(nk identity.NetworkKey, contentTopic string, now time.Time) bool {
+	for _, name := range topic.Window(nk, now) {
+		if name == contentTopic {
+			return true
+		}
+	}
+	return false
 }

@@ -1,8 +1,12 @@
 package agent
 
 import (
+	"bufio"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -257,5 +261,47 @@ func TestAFailedVoiceNoteDoesNotHoldUpTheNext(t *testing.T) {
 	waitFor(t, s, 0, func(e Event) bool { return e.Kind == "voice" && strings.Contains(string(e.Data), `"failed"`) })
 	if got := messageTexts(s); len(got) != 1 {
 		t.Errorf("the turns: %q", got)
+	}
+}
+
+// A voice note a machine refuses, or has already taken, is answered as such,
+// however big: net/http closes on an unread body past a point, and a sender
+// that writes the whole body before reading — the Basecamp core does — got
+// "Connection reset by peer" instead of the answer (bosgame-ab27, 2026-12-17).
+// Go's own client reads an early answer while still writing, which is why
+// this sends by hand.
+func TestAVoiceNoteTooBigToIgnoreIsStillAnswered(t *testing.T) {
+	m := newTestManager(t, t.TempDir())
+	m.Create("proj", t.TempDir())
+	srv := localServer(Handler(slog.New(slog.DiscardHandler), m, nil))
+	t.Cleanup(srv.Close)
+	audio := strings.Repeat("a", 4<<20)
+	post := func(id string) int {
+		t.Helper()
+		c, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		fmt.Fprintf(c, "POST /v1/sessions/proj/voice?name=note.m4a&id=%s HTTP/1.1\r\nHost: x\r\nContent-Type: audio/mp4\r\nContent-Length: %d\r\n\r\n", id, len(audio))
+		if _, err := io.WriteString(c, audio); err != nil {
+			t.Fatalf("cut off while sending: %v", err)
+		}
+		r, err := http.ReadResponse(bufio.NewReader(c), nil)
+		if err != nil {
+			t.Fatalf("no answer: %v", err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	if code := post("v-1"); code != http.StatusNotImplemented {
+		t.Fatalf("without speech-to-text: %d", code)
+	}
+	m.STT, _ = fakeTools(t, "4")
+	if code := post("v-2"); code != http.StatusAccepted {
+		t.Fatalf("the first time: %d", code)
+	}
+	if code := post("v-2"); code != http.StatusOK {
+		t.Fatalf("the same one again: %d", code)
 	}
 }
