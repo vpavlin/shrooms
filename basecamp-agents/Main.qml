@@ -2675,6 +2675,7 @@ Item {
         chatModel.clear()
         root.goalsMode = true
         root.boardMode = false
+        root.routinesMode = false
         Qt.callLater(refreshGoals)
     }
     function hideGoals() { root.goalsMode = false; root.goalOpen = "" }
@@ -2691,6 +2692,141 @@ Item {
     // Open, every few seconds; otherwise slowly, for the count of what waits
     // on the owner beside "goals".
     Timer { interval: root.goalsMode ? 8000 : 45000; repeat: true; running: root.haveCore; onTriggered: root.refreshGoals() }
+
+    // --- routines (ADR-099) -------------------------------------------------
+    // A session's own: a schedule, an optional check run without the model,
+    // and a prompt it is sent when the check printed something new. Kept by
+    // each machine's agent; the overview gathers them all, by when they run.
+    property bool routinesMode: false
+    property var routinesAll: []      // [{host, session, routine}], soonest first
+    property var sessRoutines: []     // the open session's
+    property var routineDraft: null   // the routine being written, or null
+    function showRoutines() {
+        root.agentCreating = false
+        noteRead()
+        root.agentOpen = null
+        chatModel.clear()
+        root.goalsMode = false
+        root.boardMode = false
+        root.routinesMode = true
+        Qt.callLater(refreshRoutines)
+    }
+    function hideRoutines() { root.routinesMode = false }
+    function refreshRoutines() {
+        if (!haveCore) return
+        var out = [], hs = oneEach(agentHosts)
+        for (var i = 0; i < hs.length; i++) {
+            var r = unwrap(callCore("agentGet", [hs[i].address, "/v1/schedule"]))
+            var ss = r && Array.isArray(r.sessions) ? r.sessions : []
+            for (var j = 0; j < ss.length; j++)
+                for (var k = 0; k < (ss[j].routines || []).length; k++)
+                    out.push({ host: hs[i], session: ss[j].session, routine: ss[j].routines[k], paused: ss[j].paused || "" })
+        }
+        // Soonest first; paused and finished ones last.
+        out.sort(function(a, b) {
+            var x = routineNextMs(a.routine), y = routineNextMs(b.routine)
+            return (x || 8e15) - (y || 8e15)
+        })
+        root.routinesAll = out
+    }
+    Timer { interval: 30000; repeat: true; running: root.routinesMode && root.haveCore; onTriggered: root.refreshRoutines() }
+    function routineNextMs(r) { return r && r.next && routineOn(r) ? epoch(r.next) : 0 }
+    function routineOn(r) { return !(r && r.fields && r.fields.enabled === false) }
+    function routinePath() { return "/v1/sessions/" + encodeURIComponent(agentOpen.session) + "/schedule" }
+    function loadSessionRoutines() {
+        if (!agentOpen) return
+        var r = unwrap(callCore("agentGet", [agentOpen.address, routinePath()]))
+        root.sessRoutines = r && Array.isArray(r.routines) ? r.routines : []
+    }
+    // "daily 08:00", "every 2 weeks, Mon 08:00", "once, 24 Dec 18:00".
+    function routineWhen(r) {
+        var d = new Date(epoch(r.start)), hm = Qt.formatDateTime(d, "HH:mm")
+        if (!r.recur) return "once, " + Qt.formatDateTime(d, "d MMM") + " " + hm
+        var n = r.recur.interval || 1, f = r.recur.freq
+        var unit = { daily: "day", weekly: "week", monthly: "month", yearly: "year" }[f] || f
+        var at = f === "weekly" ? Qt.formatDateTime(d, "ddd") + " " + hm
+               : f === "monthly" ? "the " + d.getDate() + "., " + hm
+               : f === "yearly" ? Qt.formatDateTime(d, "d MMM") + " " + hm : hm
+        return (n === 1 ? f : "every " + n + " " + unit + "s,") + " " + at
+    }
+    function routineNext(r) {
+        if (!routineOn(r)) return "paused"
+        var t = routineNextMs(r)
+        return t ? "next " + Qt.formatDateTime(new Date(t), "ddd d MMM HH:mm") : "not due again"
+    }
+    function routineLast(r) {
+        var rs = r.runs || []
+        if (!rs.length) return "not run yet"
+        var x = rs[rs.length - 1]
+        return Qt.formatDateTime(new Date(epoch(x.ran)), "ddd HH:mm") + ": " + (x.result || "")
+    }
+    function routinesSummary() {
+        var n = sessRoutines.length
+        if (!n) return "none"
+        var soon = 0
+        for (var i = 0; i < n; i++) { var t = routineNextMs(sessRoutines[i]); if (t && (!soon || t < soon)) soon = t }
+        return n + (n === 1 ? " routine" : " routines") + (soon ? " · next " + Qt.formatDateTime(new Date(soon), "ddd d MMM HH:mm") : "")
+    }
+    function pad2(n) { return (n < 10 ? "0" : "") + n }
+    function localStamp(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes()) }
+    function newRoutine() {
+        var d = new Date(); d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0)
+        root.routineDraft = { id: "", title: "", start: localStamp(d), freq: "daily", interval: 1, checks: "", prompt: "", enabled: true }
+    }
+    function editRoutine(r) {
+        var f = r.fields || {}
+        root.routineDraft = { id: r.id, title: r.title, start: localStamp(new Date(epoch(r.start))), freq: r.recur ? r.recur.freq : "",
+                              interval: r.recur ? (r.recur.interval || 1) : 1, checks: f.checks || "", prompt: f.prompt || "",
+                              enabled: f.enabled !== false }
+    }
+    // The draft written back. Saved here, it is the owner's: a check the
+    // session wrote outside a cage runs from now on (ADR-099).
+    function saveRoutine(d) {
+        if (!agentOpen || !d) return false
+        var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/.exec(String(d.start).trim())
+        if (!m) { root.said = "when: as 2026-12-22 08:00"; root.saidBad = true; return false }
+        var at = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5])
+        var body = { id: d.id || undefined, title: String(d.title).trim(), start: at.toISOString(), freq: d.freq,
+                     interval: Math.max(1, parseInt(d.interval) || 1), checks: d.checks, prompt: d.prompt, enabled: d.enabled }
+        if (agentCall("agentPost", [agentOpen.address, routinePath(), JSON.stringify(body)]) === null) return false
+        root.routineDraft = null
+        loadSessionRoutines()
+        root.said = "routine " + body.title + " saved"
+        root.saidBad = false
+        return true
+    }
+    function setRoutineOn(r, on) {
+        editRoutine(r)
+        var d = root.routineDraft
+        d.enabled = on
+        saveRoutine(d)
+    }
+    // At once, whatever its check prints (ADR-099); its result in the line.
+    function runRoutineNow(r) {
+        if (!agentOpen) return
+        var rec = agentCall("agentPost", [agentOpen.address, routinePath() + "/" + encodeURIComponent(r.id) + "/run", ""])
+        if (rec === null) return
+        root.said = "routine " + r.title + ": " + (rec.result || "ran")
+        root.saidBad = !rec.woke
+        loadSessionRoutines()
+    }
+    function removeRoutine(r) {
+        if (!agentOpen) return
+        if (agentCall("agentDelete", [agentOpen.address, routinePath() + "/" + encodeURIComponent(r.id)]) === null) return
+        loadSessionRoutines()
+        root.said = "routine " + r.title + " removed"
+        root.saidBad = false
+    }
+    // From the overview: its session, with its routines open in the settings.
+    function openRoutine(item) {
+        var ss = item.host.sessions || []
+        for (var i = 0; i < ss.length; i++) if (ss[i].name === item.session) {
+            hideRoutines()
+            openSession(hostFor(item.host, ss[i]), item.session)
+            Qt.callLater(function() { root.loadSessionRoutines(); root.routineDraft = null; root.settingAt("routines") })
+            return
+        }
+    }
     // Every task under a goal, on any machine, with where it runs and what it
     // was asked from: those that carry the goal, and those the goal recorded
     // as asked under it (a receiver with an older agent keeps no goal).
@@ -3033,6 +3169,7 @@ Item {
         noteRead()
         root.agentOpen = null
         chatModel.clear()
+        root.routinesMode = false
         setBoard(true)
     }
     function boardKey(h, name) { return h.name + "/" + name }
@@ -4198,6 +4335,103 @@ Item {
                              tint: root.whileWorkingNow === "queue" ? cAmber : cBone; toggle: true; onActivate: Qt.callLater(root.switchWhileWorking) }
                 SettingRow { readonly property bool on: root.autoPlayOn(root.agentOpen)
                              label: "read replies aloud"; value: on ? "on" : "off"; toggle: true; onActivate: root.setAutoPlay(root.agentOpen, !on) }
+                SettingRow { key: "routines"; name: "routinesLink"; label: "routines"; value: root.routinesSummary()
+                             onActivate: settingsDialog.toggle(key, function() { root.loadSessionRoutines(); root.routineDraft = null; root.settingAt("routines") }) }
+                SettingEditor { row: "routines"
+                    Text { Layout.fillWidth: true; wrapMode: Text.Wrap; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10)
+                           text: "What it does on its own, on a schedule. A check is a command run first without the model; it is woken only when the check printed something new, and is sent the prompt with what it printed. Without a check, the prompt is sent every time." }
+                    Repeater {
+                        model: root.routineDraft === null ? root.sessRoutines : []
+                        delegate: ColumnLayout {
+                            id: rline
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 2
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: root.sz(10)
+                                Text { text: "⏱ " + rline.modelData.title; color: root.routineOn(rline.modelData) ? cBone : cAsh
+                                       font.family: "monospace"; font.pixelSize: root.fs(12); Layout.fillWidth: true; elide: Text.ElideRight }
+                                Lnk { objectName: "routineRunNow"; text: "run now"; base: cPhosphor; font.pixelSize: root.fs(10)
+                                      onClicked: Qt.callLater(root.runRoutineNow, rline.modelData) }
+                                Lnk { text: "edit"; base: cSky; font.pixelSize: root.fs(10); onClicked: root.editRoutine(rline.modelData) }
+                                Lnk { text: root.routineOn(rline.modelData) ? "pause" : "resume"; base: cAsh; font.pixelSize: root.fs(10)
+                                      onClicked: Qt.callLater(root.setRoutineOn, rline.modelData, !root.routineOn(rline.modelData)) }
+                                Lnk { text: "remove"; base: cRust; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.removeRoutine, rline.modelData) }
+                            }
+                            Text { text: root.routineWhen(rline.modelData) + " · " + root.routineNext(rline.modelData)
+                                   color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                            Text { text: "last: " + root.routineLast(rline.modelData); Layout.fillWidth: true; elide: Text.ElideRight
+                                   color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                            RowLayout {
+                                visible: !!rline.modelData.checks_off
+                                spacing: root.sz(10)
+                                Text { text: "its check does not run: the session wrote it, outside a cage"; color: cAmber
+                                       font.family: "monospace"; font.pixelSize: root.fs(10) }
+                                Lnk { text: "read and allow ›"; base: cAmber; font.pixelSize: root.fs(10); onClicked: root.editRoutine(rline.modelData) }
+                            }
+                        }
+                    }
+                    Lnk { visible: root.routineDraft === null; objectName: "addRoutine"; text: "+ add a routine"; base: cPhosphor; font.pixelSize: root.fs(11)
+                          onClicked: root.newRoutine() }
+                    // The routine being written.
+                    GridLayout {
+                        visible: root.routineDraft !== null
+                        Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: root.sz(12)
+                        rowSpacing: root.sz(8)
+                        Text { text: "title"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                        TextField { id: rdTitle; objectName: "routineTitle"; Layout.fillWidth: true; color: cBone; font.family: "monospace"
+                                    text: root.routineDraft ? root.routineDraft.title : ""; placeholderText: "GitHub"; placeholderTextColor: cAsh
+                                    background: Rectangle { color: cPanel; border.color: rdTitle.activeFocus ? cPhosphor : cLine; radius: 6 } }
+                        Text { text: "first"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                        TextField { id: rdStart; Layout.fillWidth: true; color: cBone; font.family: "monospace"
+                                    text: root.routineDraft ? root.routineDraft.start : ""; placeholderText: "2026-12-22 08:00"; placeholderTextColor: cAsh
+                                    background: Rectangle { color: cPanel; border.color: rdStart.activeFocus ? cPhosphor : cLine; radius: 6 } }
+                        Text { text: "repeat"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                        RowLayout {
+                            id: rdFreq
+                            property string freq: root.routineDraft ? root.routineDraft.freq : "daily"
+                            spacing: root.sz(12)
+                            Repeater {
+                                model: [["", "once"], ["daily", "daily"], ["weekly", "weekly"], ["monthly", "monthly"], ["yearly", "yearly"]]
+                                delegate: Lnk { required property var modelData; text: modelData[1]; font.pixelSize: root.fs(11)
+                                                base: rdFreq.freq === modelData[0] ? cPhosphor : cAsh; font.underline: rdFreq.freq === modelData[0]
+                                                onClicked: rdFreq.freq = modelData[0] }
+                            }
+                            Text { visible: rdFreq.freq !== ""; text: "every"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                            TextField { id: rdEvery; visible: rdFreq.freq !== ""; Layout.preferredWidth: root.sz(44); color: cBone; font.family: "monospace"
+                                        text: root.routineDraft ? String(root.routineDraft.interval) : "1"
+                                        background: Rectangle { color: cPanel; border.color: cLine; radius: 6 } }
+                        }
+                        Text { text: "check"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); Layout.alignment: Qt.AlignTop }
+                        TextArea { id: rdChecks; objectName: "routineChecks"; Layout.fillWidth: true; Layout.preferredHeight: root.sz(60)
+                                   color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11); wrapMode: TextEdit.Wrap
+                                   text: root.routineDraft ? root.routineDraft.checks : ""
+                                   placeholderText: "optional: a command, one a line, e.g. ~/routines/github/check.sh ~/routines/github/watch.txt"
+                                   placeholderTextColor: cAsh
+                                   background: Rectangle { color: cPanel; border.color: rdChecks.activeFocus ? cPhosphor : cLine; radius: 6 } }
+                        Text { text: "prompt"; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10); Layout.alignment: Qt.AlignTop }
+                        TextArea { id: rdPrompt; objectName: "routinePrompt"; Layout.fillWidth: true; Layout.preferredHeight: root.sz(110)
+                                   color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11); wrapMode: TextEdit.Wrap
+                                   text: root.routineDraft ? root.routineDraft.prompt : ""
+                                   placeholderText: "what it is asked when it runs"; placeholderTextColor: cAsh
+                                   background: Rectangle { color: cPanel; border.color: rdPrompt.activeFocus ? cPhosphor : cLine; radius: 6 } }
+                    }
+                    RowLayout {
+                        visible: root.routineDraft !== null
+                        Layout.alignment: Qt.AlignRight
+                        spacing: root.sz(20)
+                        Lnk { text: "CANCEL"; base: cBone; font.pixelSize: root.fs(12); onClicked: root.routineDraft = null }
+                        Lnk { objectName: "routineSave"; text: "SAVE"; base: cPhosphor; font.pixelSize: root.fs(12)
+                              onClicked: {
+                                  var d = root.routineDraft
+                                  Qt.callLater(root.saveRoutine, { id: d.id, title: rdTitle.text, start: rdStart.text, freq: rdFreq.freq,
+                                                                   interval: rdEvery.text, checks: rdChecks.text, prompt: rdPrompt.text, enabled: d.enabled })
+                              } }
+                    }
+                }
                 SettingsHead { text: "WHAT IT IS" }
                 SettingRow { key: "name"; label: "name"; value: root.agentOpen ? root.agentOpen.session : ""
                              onActivate: settingsDialog.toggle(key, root.askRename) }
@@ -5287,6 +5521,80 @@ Item {
             }
         }
     }
+    // Every machine's routines by when they run next (ADR-099).
+    component RoutinesView: ColumnLayout {
+        spacing: root.sz(10)
+        RowLayout {
+            spacing: 8
+            Pulse {}
+            Text { text: "AGENTS · ROUTINES"; color: cPhosphor; font.family: "monospace"; font.pixelSize: root.fs(12); font.letterSpacing: 1.5 }
+            Item { Layout.fillWidth: true }
+            Lnk { text: "goals"; base: cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.showGoals) }
+            Lnk { text: "board"; base: cAsh; font.pixelSize: root.fs(10); onClicked: { root.hideRoutines(); Qt.callLater(root.showBoard) } }
+            Lnk { objectName: "routinesToList"; text: "sessions"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.hideRoutines() }
+        }
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: root.routinesAll.length === 0
+            ColumnLayout {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - root.sz(40), root.sz(560))
+                spacing: root.sz(10)
+                Text { text: "⏱ no routines yet"; color: cPhosphor; font.family: "monospace"; font.pixelSize: root.fs(13) }
+                Text { Layout.fillWidth: true; wrapMode: Text.Wrap; color: cBone; font.family: "monospace"; font.pixelSize: root.fs(11)
+                       text: "Open a session, then settings → routines → add: when it runs, an optional check (a command run first, without the model) and a prompt. Or ask the session to set one up." }
+                Text { Layout.fillWidth: true; wrapMode: Text.Wrap; color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10)
+                       text: "An example that looks after GitHub pull requests and issues is in the shrooms repository, examples/routines/github." }
+            }
+        }
+        ScrollView {
+            id: routinesScroll
+            visible: root.routinesAll.length > 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: availableWidth
+            ColumnLayout {
+                width: routinesScroll.availableWidth
+                spacing: root.sz(8)
+                Repeater {
+                    model: root.routinesAll
+                    delegate: Rectangle {
+                        id: rcard
+                        required property var modelData
+                        Layout.fillWidth: true
+                        implicitHeight: rcol.implicitHeight + root.sz(20)
+                        radius: root.sz(8)
+                        color: rcMouse.containsMouse ? Qt.lighter(cPanel, 1.15) : cPanel
+                        border.color: rcard.modelData.paused ? cAmber : cLine
+                        ColumnLayout {
+                            id: rcol
+                            anchors.fill: parent
+                            anchors.margins: root.sz(10)
+                            spacing: 2
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text { text: "⏱ " + rcard.modelData.routine.title; color: root.routineOn(rcard.modelData.routine) ? cBone : cAsh
+                                       font.family: "monospace"; font.pixelSize: root.fs(12); Layout.fillWidth: true; elide: Text.ElideRight }
+                                Text { text: rcard.modelData.session + " · " + rcard.modelData.host.name; color: cSky
+                                       font.family: "monospace"; font.pixelSize: root.fs(10) }
+                            }
+                            Text { text: root.routineWhen(rcard.modelData.routine) + " · " + root.routineNext(rcard.modelData.routine)
+                                   color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                            Text { text: "last: " + root.routineLast(rcard.modelData.routine); Layout.fillWidth: true; elide: Text.ElideRight
+                                   color: cAsh; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                            Text { visible: !!rcard.modelData.paused || !!rcard.modelData.routine.checks_off; Layout.fillWidth: true; wrapMode: Text.Wrap
+                                   text: rcard.modelData.paused ? "not run: " + rcard.modelData.paused : "its check does not run until you save it"
+                                   color: cAmber; font.family: "monospace"; font.pixelSize: root.fs(10) }
+                        }
+                        MouseArea { id: rcMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: Qt.callLater(root.openRoutine, rcard.modelData) }
+                    }
+                }
+            }
+        }
+    }
     component GoalsView: ColumnLayout {
         spacing: root.sz(10)
         RowLayout {
@@ -5298,6 +5606,7 @@ Item {
             Lnk { visible: root.goalsArchived > 0 || root.goalsShowArchived
                   text: root.goalsShowArchived ? "← current" : "archived (" + root.goalsArchived + ")"; base: cAsh; font.pixelSize: root.fs(10)
                   onClicked: { root.goalsShowArchived = !root.goalsShowArchived; root.goalOpen = "" } }
+            Lnk { text: "routines"; base: cAsh; font.pixelSize: root.fs(10); onClicked: { root.hideGoals(); Qt.callLater(root.showRoutines) } }
             Lnk { objectName: "goalsToBoard"; text: "board"; base: cAsh; font.pixelSize: root.fs(10); onClicked: { root.hideGoals(); Qt.callLater(root.showBoard) } }
             Lnk { objectName: "goalsToList"; text: "sessions"; base: cAsh; font.pixelSize: root.fs(10); onClicked: root.hideGoals() }
         }
@@ -5376,6 +5685,7 @@ Item {
             Lnk { visible: root.haveCore; text: "voice"; base: cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.openVoice) }
             Lnk { visible: root.haveCore; text: root.goalsWaiting > 0 ? "goals · " + root.goalsWaiting : "goals"
                   base: root.goalsWaiting > 0 ? cAmber : cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.showGoals) }
+            Lnk { visible: root.haveCore; text: "routines"; base: cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.showRoutines) }
             Lnk { objectName: "toList"; text: "list"; base: cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.setBoard, false) }
         }
         Text {
@@ -5837,6 +6147,8 @@ Item {
                     Lnk { visible: root.haveCore; text: "voice"; base: cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.openVoice) }
                     Lnk { visible: root.haveCore; objectName: "toGoals"; text: root.goalsWaiting > 0 ? "goals · " + root.goalsWaiting : "goals"
                           base: root.goalsWaiting > 0 ? cAmber : cAsh; font.pixelSize: root.fs(10); onClicked: Qt.callLater(root.showGoals) }
+                    Lnk { visible: root.haveCore; objectName: "toRoutines"; text: "routines"; base: cAsh; font.pixelSize: root.fs(10)
+                          onClicked: { root.hideGoals(); Qt.callLater(root.showRoutines) } }
                     Lnk { visible: root.haveCore; objectName: "toBoard"; text: "board"; base: cAsh; font.pixelSize: root.fs(10); onClicked: { root.hideGoals(); Qt.callLater(root.showBoard) } }
                 }
                 // The meshes, when there is more than one: all, or one of them.
@@ -6054,10 +6366,15 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
             }
+            RoutinesView {
+                visible: root.routinesMode && root.agentOpen === null && !root.agentCreating
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
 
             ColumnLayout {
                 visible: (!root.boardMode || root.agentOpen !== null || root.agentCreating) &&
-                         !(root.goalsMode && root.agentOpen === null && !root.agentCreating)
+                         !((root.goalsMode || root.routinesMode) && root.agentOpen === null && !root.agentCreating)
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
                 Layout.minimumWidth: 0

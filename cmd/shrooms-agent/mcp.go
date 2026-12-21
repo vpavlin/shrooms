@@ -103,11 +103,12 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name": "schedule",
-		"description": "Your own routines, in the calendar you and your owner share (ADR-064): list them, add one, change one, or remove one. " +
+		"description": "Your own routines, which your owner sees and changes in the apps (ADR-099): list them, add one, change one, or remove one. " +
 			"Add a routine only once your owner has agreed to it in conversation; they are told of every change you make. " +
 			"A routine has a title, a start (RFC 3339, e.g. 2026-10-20T08:00:00+02:00), how often (freq daily, weekly, monthly or yearly, " +
 			"and interval: 2 is every other), a prompt you will be sent when it is due, and optional checks: shell commands, one a line, " +
-			"run first without you; you are woken only when what they print changed.",
+			"run first without you; you are woken only when what they print changed, with what they printed. " +
+			"Outside a cage, checks you write run only once your owner has saved the routine in the apps.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"action"}, "properties": map[string]any{
 			"action":   map[string]any{"type": "string", "enum": []string{"list", "add", "change", "remove"}},
 			"id":       map[string]any{"type": "string", "description": "the routine, for change and remove"},

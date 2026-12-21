@@ -653,6 +653,8 @@ func (c a2aClient) schedule(a mcpArgs) (string, error) {
 	default:
 		return "", fmt.Errorf("schedule: action is list, add, change or remove")
 	}
+	// As the session, so a routine it adds is known as its own (ADR-099).
+	req.Header.Set(agent.FromSessionHeader, me)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return "", err

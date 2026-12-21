@@ -453,6 +453,34 @@ class AgentClient(private val address: String) {
         JSONObject(request("POST", "/v1/sessions/${enc(session)}/outbox/send", JSONObject().put("to", to).toString(), 360_000))
             .optString("result")
 
+    /** A session's routines (ADR-099), and why none runs, if none does. */
+    fun routines(session: String): Pair<List<Routine>, String> {
+        val o = JSONObject(request("GET", "/v1/sessions/${enc(session)}/schedule", null))
+        return Routine.list(o.optJSONArray("routines")) to o.optString("paused")
+    }
+
+    /** Every visible session's routines on this machine: session name → its routines. */
+    fun allRoutines(): List<Pair<String, List<Routine>>> {
+        val a = JSONObject(request("GET", "/v1/schedule", null)).optJSONArray("sessions") ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { it.optString("session") to Routine.list(it.optJSONArray("routines")) }
+    }
+
+    /** Adds a routine (id empty) or changes one; written by the owner, so its checks run. */
+    fun saveRoutine(session: String, r: RoutineDraft): String {
+        val o = JSONObject().put("title", r.title.trim()).put("start", r.start).put("freq", r.freq)
+            .put("interval", r.interval.coerceAtLeast(1)).put("checks", r.checks).put("prompt", r.prompt).put("enabled", r.enabled)
+        if (r.id.isNotEmpty()) o.put("id", r.id)
+        return JSONObject(request("POST", "/v1/sessions/${enc(session)}/schedule", o.toString())).optString("id")
+    }
+
+    /** Runs a routine now, whatever its check prints; its one-line result. */
+    fun runRoutineNow(session: String, id: String): String =
+        JSONObject(request("POST", "/v1/sessions/${enc(session)}/schedule/${enc(id)}/run", "")).optString("result")
+
+    fun removeRoutine(session: String, id: String) {
+        request("DELETE", "/v1/sessions/${enc(session)}/schedule/${enc(id)}", null)
+    }
+
     fun removeDropped(session: String, from: String, file: String) {
         request("DELETE", "/v1/sessions/${enc(session)}/drop?from=${enc(from)}&file=${enc(file)}", null)
     }
@@ -792,3 +820,34 @@ fun parsePeerList(json: String): List<Triple<String, String, String>> {
         }
     }.filter { AgentClient.isMeshAddress(it.third) }
 }
+
+/** One run of a routine: when, whether its checks saw something new, whether the model was woken. */
+data class RoutineRun(val ran: String, val changed: Boolean, val woke: Boolean, val result: String)
+
+/** A routine as its agent keeps it (ADR-099). */
+data class Routine(
+    val id: String, val title: String, val start: String, val freq: String, val interval: Int,
+    val prompt: String, val checks: String, val enabled: Boolean, val next: String,
+    val runs: List<RoutineRun>, val checksOff: Boolean,
+) {
+    companion object {
+        fun list(a: org.json.JSONArray?): List<Routine> = if (a == null) emptyList() else (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            val f = o.optJSONObject("fields") ?: JSONObject()
+            val rec = o.optJSONObject("recur")
+            val runs = o.optJSONArray("runs")
+            Routine(o.optString("id"), o.optString("title"), o.optString("start"), rec?.optString("freq").orEmpty(),
+                rec?.optInt("interval", 1) ?: 1, f.optString("prompt"), f.optString("checks"), f.optBoolean("enabled", true),
+                o.optString("next"),
+                if (runs == null) emptyList() else (0 until runs.length()).map { runs.getJSONObject(it) }
+                    .map { RoutineRun(it.optString("ran"), it.optBoolean("changed"), it.optBoolean("woke"), it.optString("result")) },
+                o.optBoolean("checks_off"))
+        }
+    }
+}
+
+/** A routine as written in the app: start is RFC 3339. */
+data class RoutineDraft(
+    val id: String = "", val title: String = "", val start: String = "", val freq: String = "daily", val interval: Int = 1,
+    val checks: String = "", val prompt: String = "", val enabled: Boolean = true,
+)
