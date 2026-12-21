@@ -2765,7 +2765,7 @@ Item {
         if (!n) return "none"
         var soon = 0
         for (var i = 0; i < n; i++) { var t = routineNextMs(sessRoutines[i]); if (t && (!soon || t < soon)) soon = t }
-        return n + (n === 1 ? " routine" : " routines") + (soon ? " · next " + Qt.formatDateTime(new Date(soon), "ddd HH:mm") : "")
+        return n + (n === 1 ? " routine" : " routines") + (soon ? " · next " + Qt.formatDateTime(new Date(soon), "ddd d MMM HH:mm") : "")
     }
     function pad2(n) { return (n < 10 ? "0" : "") + n }
     function localStamp(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes()) }
