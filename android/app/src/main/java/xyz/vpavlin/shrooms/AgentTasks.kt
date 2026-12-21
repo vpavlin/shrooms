@@ -30,6 +30,9 @@ data class AgentTask(
     val stalled: Boolean = false,
     /** Waiting for its session to be free: not yet arrived anywhere to jump to. */
     val queued: Boolean = false,
+    /** The owner's goal it serves, and the task or goal it was asked from (ADR-096). */
+    val goal: String = "",
+    val parent: String = "",
 ) {
     /** The message id part, which the worker's session received the task as. */
     val messageId: String get() = id.substringAfter(':', "")
@@ -178,6 +181,8 @@ object AgentTasks {
             acked = md.optBoolean("shrooms/acknowledged"),
             stalled = md.optBoolean("shrooms/stalled"),
             queued = md.optBoolean("shrooms/queued"),
+            goal = md.optString("shrooms/goal"),
+            parent = md.optString("shrooms/parent"),
         )
     }
 }

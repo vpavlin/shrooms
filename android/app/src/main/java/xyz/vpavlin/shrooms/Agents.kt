@@ -495,6 +495,11 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
     var usageOpen by remember { mutableStateOf(false) }
     // Every routine on every machine (ADR-099).
     var routinesOpen by remember { mutableStateOf(false) }
+    // The goals (ADR-096), and how many things in them wait on the owner,
+    // for the count beside "goals"; asked every sixth round of the list.
+    var goalsOpen by remember { mutableStateOf(false) }
+    var goalsWaiting by remember { mutableStateOf(0) }
+    var menuOpen by remember { mutableStateOf(false) }
     // The tasks between agents (AgentTasks): open, opened from, and how many wait on a person.
     var tasksOpen by remember { mutableStateOf(false) }
     var fromTasks by remember { mutableStateOf(false) }
@@ -519,6 +524,7 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
     LaunchedEffect(refresh, open, named, visible) {
         if (open != null || !visible) return@LaunchedEffect
         var cacheWritten = ""
+        var round = 0
         while (isActive) {
             // The tasks from the machines already known, alongside the search
             // for machines rather than after it, which takes a while; not
@@ -538,7 +544,14 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
             // The watcher keeps asking a machine that missed a round, too.
             if (merged.isNotEmpty()) AgentHosts.save(ctx, merged.map { AgentHosts.Host(it.name, it.mesh, it.address) })
             // Kept when some machine answered, so a round with none does not empty the list.
-            tasks?.await()?.let { if (it.isNotEmpty()) keepTasks(AgentTasks.rows(it)) }
+            val got = tasks?.await()
+            got?.let { if (it.isNotEmpty()) keepTasks(AgentTasks.rows(it)) }
+            // The goals' count, every sixth round: a minute is soon enough for a badge.
+            if (round++ % 6 == 0 && got != null) {
+                val targets = taskTargets(merged)
+                val gs = targets.map { h -> async(Dispatchers.IO) { runCatching { AgentClient(h.address).goals().map { h to it } }.getOrNull() } }
+                goalsWaiting = goalsWaitingCount(Goals.rows(gs.awaitAll().filterNotNull().flatten(), merged, got))
+            }
             delay(10_000)
         }
     }
@@ -547,6 +560,15 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
         if (usageOpen) {
             BackHandler { usageOpen = false }
             UsageScreen(hosts.orEmpty()) { usageOpen = false }
+            return@Box
+        }
+        if (goalsOpen && open == null) {
+            GoalsScreen(onMesh(hosts.orEmpty(), meshPick), onOpen = { h, session ->
+                goalsOpen = false
+                val sess = h.sessions.firstOrNull { it.name == session }
+                val at = if (sess != null) h.of(sess) else h
+                open = OpenSession(at.address, h.name, at.mesh, session)
+            }, onRows = { goalsWaiting = goalsWaitingCount(it) }) { goalsOpen = false }
             return@Box
         }
         if (routinesOpen && open == null) {
@@ -590,25 +612,36 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
                 Spacer(Modifier.width(10.dp))
                 Text("AGENTS", style = MaterialTheme.typography.labelSmall, color = Palette.Phosphor)
             }
-            // Actions on a line of their own, so nothing has to squeeze in
-            // beside the title.
-            Row(Modifier.padding(top = 2.dp)) {
-                Link("refresh") { refresh++ }
-                Link(if (addingMachine) "cancel" else "+ machine") { addingMachine = !addingMachine }
+            // What to look at, on a line of its own: the views, each with a
+            // count in amber when something in it waits on the owner. What is
+            // done now and then is behind ⋯ (the owner, 2026-12-21: the one
+            // line of eight links had become crowded).
+            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Link("sessions", Palette.Phosphor) { }
+                Link(if (goalsWaiting > 0) "goals · $goalsWaiting" else "goals", if (goalsWaiting > 0) Palette.Amber else Palette.Ash) { goalsOpen = true }
+                Link(if (needsYou > 0) "tasks · $needsYou" else "tasks", if (needsYou > 0) Palette.Amber else Palette.Ash) { tasksOpen = true }
+                Link("routines", Palette.Ash) { routinesOpen = true }
                 Spacer(Modifier.weight(1f))
                 // The session quota at a glance: amber from half of it, red
                 // from 80% — time to slow down.
                 val live by PlanLive.byAddress.collectAsState()
                 val glance = UsageView.glance(UsageView.accounts(hosts.orEmpty().mapNotNull { h ->
                     live[h.address]?.copy(machines = listOf(h.name)) }))
-                Link(glance?.let { "usage ${it.first}%" } ?: "usage",
+                Link(glance?.let { "${it.first}%" } ?: "usage",
                     when (glance?.second) { 2 -> Palette.Rust; 1 -> Palette.Amber; else -> Palette.Ash }) { usageOpen = true }
-                // Amber with a count while a task waits on a person.
-                Link(if (needsYou > 0) "tasks · $needsYou" else "tasks", if (needsYou > 0) Palette.Amber else Palette.Ash) { tasksOpen = true }
-                Link("routines", Palette.Ash) { routinesOpen = true }
-                Link("voice", Palette.Ash) { voiceOpen = true }
-                Link("updates", Palette.Ash) { backgroundOpen = true }
-                Link("close", Palette.Ash) { onClose() }
+                Box {
+                    Link("⋯", Palette.Bone) { menuOpen = true }
+                    androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
+                        containerColor = Palette.Panel) {
+                        listOf("refresh" to { refresh++ },
+                            (if (addingMachine) "cancel adding a machine" else "+ machine") to { addingMachine = !addingMachine },
+                            "voice" to { voiceOpen = true }, "updates" to { backgroundOpen = true }, "close" to { onClose() },
+                        ).forEach { (label, go) ->
+                            androidx.compose.material3.DropdownMenuItem(text = { Text(label, color = Palette.Bone, style = MaterialTheme.typography.bodyMedium) },
+                                onClick = { menuOpen = false; go() })
+                        }
+                    }
+                }
             }
 
             if (addingMachine) {
