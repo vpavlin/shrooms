@@ -94,10 +94,18 @@ object Routines {
 
     fun localStamp(rfc: String): String = parse(rfc)?.atZoneSameInstant(ZoneId.systemDefault())?.format(stamp).orEmpty()
 
+    // Seconds always written: OffsetDateTime.toString() leaves them out when
+    // they are zero ("2026-12-22T07:00+01:00"), which is not RFC 3339 and the
+    // agent refused it (the first routine saved from the phone, 2026-12-21).
+    private val rfc = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX")
+
     /** "2026-12-22 08:00" in this phone's zone, as RFC 3339; null if it is not that. */
     fun toRfc(local: String): String? = runCatching {
-        LocalDateTime.parse(local.trim(), stamp).atZone(ZoneId.systemDefault()).toOffsetDateTime().toString()
+        LocalDateTime.parse(local.trim(), stamp).atZone(ZoneId.systemDefault()).toOffsetDateTime().format(rfc)
     }.getOrNull()
+
+    /** A routine's start as the agent said it, written back the same way. */
+    fun rfcOf(r: Routine): String = parse(r.start)?.format(rfc) ?: r.start
 
     fun draftOf(r: Routine) = RoutineDraft(r.id, r.title, localStamp(r.start), r.freq, r.interval, r.checks, r.prompt, r.enabled)
 }
@@ -142,7 +150,7 @@ fun RoutinesPanel(client: AgentClient, session: String, onChanged: (List<Routine
                             modifier = Modifier.clickable { draft = Routines.draftOf(r) }.padding(6.dp))
                         Text(if (r.enabled) "pause" else "resume", style = MaterialTheme.typography.labelSmall, color = Palette.Ash,
                             modifier = Modifier.clickable { change("change it") { client.saveRoutine(session, Routines.draftOf(r).copy(
-                                start = Routines.parse(r.start)?.toString() ?: r.start, enabled = !r.enabled)) } }.padding(6.dp))
+                                start = Routines.rfcOf(r), enabled = !r.enabled)) } }.padding(6.dp))
                         Text("remove", style = MaterialTheme.typography.labelSmall, color = Palette.Rust,
                             modifier = Modifier.clickable { change("remove it") { client.removeRoutine(session, r.id) } }.padding(6.dp))
                     }
