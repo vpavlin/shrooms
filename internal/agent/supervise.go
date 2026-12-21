@@ -102,6 +102,17 @@ func (m *Manager) superviseOnce(now time.Time) {
 // count as moved on: its reminders start over.
 const goalMovedOn = 2 * time.Minute
 
+var (
+	// goalNudgeAfter is how long a goal's lead sits quiet before the first
+	// reminder: much longer than a task's, as a lead often stops for a good
+	// reason (the owner, 2026-12-21: "2 mins for the goal reminder is too
+	// fast - give it 10 or even 20").
+	goalNudgeAfter = 15 * time.Minute
+	// goalNudgeLadder is the wait before each next reminder; its length is
+	// how many there are before the goal is stalled.
+	goalNudgeLadder = []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour}
+)
+
 // remindGoals reminds the lead of each goal still being worked that went
 // quiet, as remind does for tasks (the owner, 2026-12-21: a long goal on
 // bosgame-ab27/local stopped after every milestone to ask whether to go on).
@@ -141,11 +152,7 @@ func (m *Manager) remindGoal(s *Session, g Goal, now time.Time) {
 	}
 	last := s.lastActivity()
 	quiet := now.Sub(last)
-	after := nudgeAfter[in.Harness]
-	if after == 0 {
-		after = 5 * time.Minute
-	}
-	if quiet < after || in.Harness == "claude" && s.backgroundWork() {
+	if quiet < goalNudgeAfter || in.Harness == "claude" && s.backgroundWork() {
 		return
 	}
 	clear := func(f func(*Goal)) {
@@ -169,10 +176,10 @@ func (m *Manager) remindGoal(s *Session, g Goal, now time.Time) {
 	if g.Nudges > 0 && last.Sub(g.LastNudge) > goalMovedOn {
 		clear(func(x *Goal) { x.Nudges = 0 })
 	}
-	if g.Nudges > 0 && now.Sub(g.LastNudge) < nudgeLadder[min(g.Nudges, len(nudgeLadder))-1] {
+	if g.Nudges > 0 && now.Sub(g.LastNudge) < goalNudgeLadder[min(g.Nudges, len(goalNudgeLadder))-1] {
 		return
 	}
-	if g.Nudges >= len(nudgeLadder) {
+	if g.Nudges >= len(goalNudgeLadder) {
 		clear(func(x *Goal) {
 			x.Stalled = true
 			x.Log = append(x.Log, GoalLine{At: now, By: "shrooms",
@@ -208,7 +215,7 @@ func (m *Manager) remindGoal(s *Session, g Goal, now time.Time) {
 func goalNudgeText(g Goal, quiet time.Duration, lastWords string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[shrooms: a reminder, not a person] This session has been idle %s while leading the owner's goal %s, "+
-		"still being worked (reminder %d of %d):\n%q\n", quiet.Round(time.Minute), g.ID, g.Nudges+1, len(nudgeLadder), g.Title)
+		"still being worked (reminder %d of %d):\n%q\n", quiet.Round(time.Minute), g.ID, g.Nudges+1, len(goalNudgeLadder), g.Title)
 	if g.Brief != "" && g.Brief != g.Title {
 		fmt.Fprintf(&b, "What the owner asked: %q\n", trim(g.Brief, 600))
 	}

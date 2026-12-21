@@ -450,11 +450,11 @@ func TestAStateWordIsNotAStatus(t *testing.T) {
 // not while a task it asked is out; and after the last step of the ladder the
 // goal is stalled.
 func TestAQuietLeadIsRemindedOfItsGoal(t *testing.T) {
-	defer func(a map[string]time.Duration, l []time.Duration, n int) {
-		nudgeAfter, nudgeLadder, nudgesPerHour = a, l, n
-	}(nudgeAfter, nudgeLadder, nudgesPerHour)
-	nudgeAfter = map[string]time.Duration{"claude": time.Minute}
-	nudgeLadder = []time.Duration{time.Minute, time.Minute}
+	defer func(a time.Duration, l []time.Duration, n int) {
+		goalNudgeAfter, goalNudgeLadder, nudgesPerHour = a, l, n
+	}(goalNudgeAfter, goalNudgeLadder, nudgesPerHour)
+	goalNudgeAfter = time.Minute
+	goalNudgeLadder = []time.Duration{time.Minute, time.Minute}
 	nudgesPerHour = 20
 	r := newA2A(t)
 	s, _ := r.m.Get("proj")

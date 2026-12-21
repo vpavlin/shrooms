@@ -141,11 +141,14 @@ whether to go on. Tasks have had a watchdog for that since ADR-042
 (`supervise.go`); goals had none.
 
 - **The task watchdog reminds a goal's lead too.** A goal being worked whose
-  lead session sits idle (2 minutes for pi, 5 for Claude Code, with no prompt
-  waiting) is sent a reminder written by the agent, not a model: the goal,
-  what the owner asked and what the session last said, and that it should take
-  the next step, propose the goal done, or say what it needs. Same ladder,
-  hourly cap and stalled end as a task's; a stalled goal says so in its log.
+  lead session sits idle for 15 minutes with no prompt waiting is sent a
+  reminder written by the agent, not a model: the goal, what the owner asked
+  and what the session last said, and that it should take the next step,
+  propose the goal done, or say what it needs. Then again after 15, 30, 60 and
+  120 more minutes, within the same hourly cap as tasks, and after the last the
+  goal is stalled and its log says so. Slower than a task's 2 to 5 minutes: a
+  lead often stops for a good reason, and the owner found 2 minutes too fast
+  ("give it 10 or even 20").
 - **Not while it waits on someone.** Not while the session works on tasks of
   its own (their reminders speak), not while a task it asked under the goal is
   out (the note that the task ended marks it, `GoalTask.Ended`; one older
