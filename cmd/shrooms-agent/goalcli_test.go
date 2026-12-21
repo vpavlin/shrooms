@@ -66,14 +66,14 @@ func TestAnAskCarriesTheTurnsGoal(t *testing.T) {
 		t.Errorf("recorded: %q", recorded)
 	}
 
-	if _, err := c.goalUpdate("the pin is 0.4.1", "", "", ""); err != nil {
+	if _, err := c.goalUpdate("the pin is 0.4.1", "", "", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if status.path != "/v1/goals/shrooms:g1/status" || status.from != "jimmy" || !strings.Contains(status.body, "the pin is 0.4.1") {
 		t.Errorf("status: %+v", status)
 	}
 	// A goal named goes to that goal, not the turn's.
-	if _, err := c.goalUpdate("the map is done", "", "", "laptop/shrooms:g0"); err != nil {
+	if _, err := c.goalUpdate("the map is done", "", "", "laptop/shrooms:g0", false); err != nil {
 		t.Fatal(err)
 	}
 	if status.path != "/v1/goals/shrooms:g0/status" {

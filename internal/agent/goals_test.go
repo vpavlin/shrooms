@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // post sends body to url, as session (the X-Shrooms-From-Session an agent's
@@ -440,5 +441,84 @@ func TestAStateWordIsNotAStatus(t *testing.T) {
 		if code, out := post(t, path, "proj", map[string]string{"status": w}); code != http.StatusConflict || !strings.Contains(fmt.Sprint(out["error"]), "proposed-done") {
 			t.Errorf("%q: %d %v", w, code, out)
 		}
+	}
+}
+
+// A goal's lead that goes quiet is reminded to carry on, as a task's worker
+// is (the owner, 2026-12-21: a long goal stopped after every milestone to ask
+// whether to go on). Not while it waits on the owner, until the owner writes;
+// not while a task it asked is out; and after the last step of the ladder the
+// goal is stalled.
+func TestAQuietLeadIsRemindedOfItsGoal(t *testing.T) {
+	defer func(a map[string]time.Duration, l []time.Duration, n int) {
+		nudgeAfter, nudgeLadder, nudgesPerHour = a, l, n
+	}(nudgeAfter, nudgeLadder, nudgesPerHour)
+	nudgeAfter = map[string]time.Duration{"claude": time.Minute}
+	nudgeLadder = []time.Duration{time.Minute, time.Minute}
+	nudgesPerHour = 20
+	r := newA2A(t)
+	s, _ := r.m.Get("proj")
+	_, g := post(t, r.local.URL+"/v1/goals", "", map[string]string{"session": "proj", "text": "Ship the release\nand record a demo."})
+	id := g["id"].(string)
+	turn := waitTurn(t, s, 0)
+	var first struct{ Text string }
+	json.Unmarshal(waitFor(t, s, 0, func(e Event) bool { return e.Kind == "message" }).Data, &first)
+	if !strings.Contains(first.Text, "without stopping to ask whether to go on") {
+		t.Errorf("the goal's first turn does not say to carry on: %q", first.Text)
+	}
+	nudges := func() int { got, _ := r.m.goals.get(id); return got.Nudges }
+
+	r.m.superviseOnce(time.Now()) // only just quiet
+	if nudges() != 0 {
+		t.Fatal("reminded a lead that only just went quiet")
+	}
+	later := time.Now().Add(2 * time.Minute)
+	r.m.superviseOnce(later)
+	n := waitFor(t, s, turn.Seq, func(e Event) bool { return e.Kind == "message" && e.By == "shrooms" })
+	var d struct {
+		Text      string
+		Outside   bool
+		GoalNudge string `json:"goal_nudge"`
+	}
+	json.Unmarshal(n.Data, &d)
+	if !d.Outside || d.GoalNudge != id || !strings.Contains(d.Text, "Ship the release") ||
+		!strings.Contains(d.Text, "a reminder, not a person") || !strings.Contains(d.Text, "waiting true") {
+		t.Fatalf("the reminder: %+v", d)
+	}
+	turn = waitTurn(t, s, n.Seq)
+
+	// It says what it needs from the owner: quiet until the owner writes.
+	if _, err := r.m.GoalStatus(id, "proj", "need the signing key's password", true); err != nil {
+		t.Fatal(err)
+	}
+	r.m.superviseOnce(later.Add(time.Hour))
+	if nudges() != 0 {
+		t.Fatal("reminded a lead that waits on the owner")
+	}
+	s.Send("it is in the vault", "laptop")
+	turn = waitTurn(t, s, waitFor(t, s, turn.Seq, func(e Event) bool { return e.Kind == "message" && e.By == "laptop" }).Seq)
+	r.m.superviseOnce(later.Add(time.Hour))
+	turn = waitTurn(t, s, waitFor(t, s, turn.Seq, func(e Event) bool { return e.Kind == "message" && e.By == "shrooms" }).Seq)
+	if got, _ := r.m.goals.get(id); got.Waiting != "" || got.Nudges != 1 {
+		t.Fatalf("after the owner answered: %+v", got)
+	}
+
+	// A task it asked is out: no reminder until the note says it ended.
+	if _, err := r.m.GoalTaskAsked(id, "atlas/home:m1", id, "proj"); err != nil {
+		t.Fatal(err)
+	}
+	r.m.superviseOnce(later.Add(3 * time.Hour))
+	if nudges() != 1 {
+		t.Fatal("reminded a lead waiting on a task it asked")
+	}
+	r.m.goalTaskEnded("[shrooms task atlas/home:m1 completed]\nall done")
+	r.m.superviseOnce(later.Add(3 * time.Hour))
+	turn = waitTurn(t, s, waitFor(t, s, turn.Seq, func(e Event) bool { return e.Kind == "message" && e.By == "shrooms" }).Seq)
+
+	// The ladder spent: stalled, and said on the goal.
+	r.m.superviseOnce(later.Add(4 * time.Hour))
+	got, _ := r.m.goals.get(id)
+	if !got.Stalled || !strings.Contains(got.Log[len(got.Log)-1].Text, "stalled") {
+		t.Fatalf("after the ladder: %+v", got)
 	}
 }

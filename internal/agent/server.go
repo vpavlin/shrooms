@@ -604,6 +604,7 @@ func (h *handler) message(w http.ResponseWriter, r *http.Request) {
 	// found among the tasks this machine's goals recorded. Under the goal the
 	// session leads now, a reply to an earlier goal's task was reported to the
 	// wrong goal (bosgame-ab27/bosgame, 2026-12-17).
+	h.m.goalTaskEnded(req.Text)
 	if link := h.m.noteGoal(s, req.Text, linkFrom(map[string]any{"shrooms/goal": req.Goal, "shrooms/parent": req.Parent})); link.Goal != "" {
 		s.mu.Lock()
 		dup := s.seen(req.ID)
@@ -717,6 +718,7 @@ func (h *handler) interrupt(w http.ResponseWriter, r *http.Request) {
 	// The owner stopped it: its tasks are not to be pushed on behind their
 	// back, until someone writes to the session again.
 	h.m.pauseTasks(s.Name())
+	h.m.pauseGoals(s.Name())
 	w.WriteHeader(http.StatusAccepted)
 }
 

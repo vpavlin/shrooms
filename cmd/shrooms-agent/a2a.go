@@ -750,7 +750,7 @@ func (c a2aClient) goalPost(id, path string, body any) ([]byte, error) {
 
 // goalUpdate adds a status line to the goal this turn runs under, or, with
 // state proposed-done, proposes it done.
-func (c a2aClient) goalUpdate(status, state, summary, goal string) (string, error) {
+func (c a2aClient) goalUpdate(status, state, summary, goal string, waiting bool) (string, error) {
 	post := func(op string, body map[string]string) error {
 		if os.Getenv("SHROOMS_AGENT_PROXY") != "" {
 			// In a cage its proxy knows the turn's goal and where it is kept,
@@ -771,7 +771,11 @@ func (c a2aClient) goalUpdate(status, state, summary, goal string) (string, erro
 		return err
 	}
 	if strings.TrimSpace(status) != "" {
-		if err := post("status", map[string]string{"status": status}); err != nil {
+		body := map[string]string{"status": status}
+		if waiting {
+			body["waiting"] = "true"
+		}
+		if err := post("status", body); err != nil {
 			return "", err
 		}
 	}

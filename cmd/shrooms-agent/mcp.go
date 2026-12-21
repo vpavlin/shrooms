@@ -132,6 +132,7 @@ var mcpTools = []map[string]any{
 			"goal":    map[string]any{"type": "string", "description": "The goal, MACHINE/SESSION:gID, when it is not the one your turn runs under: the one a task's reply names, or an earlier goal you lead"},
 			"state":   map[string]any{"type": "string", "enum": []string{"proposed-done"}, "description": "Only to propose the goal done"},
 			"summary": map[string]any{"type": "string", "description": "With proposed-done: what was done, for the owner to check"},
+			"waiting": map[string]any{"type": "boolean", "description": "True when the status says what you cannot go on without from the owner (a decision, an answer, access): you are not reminded to go on until the owner writes to you. Not for asking whether to continue: carry on."},
 		}},
 	},
 	{
@@ -258,6 +259,8 @@ type mcpArgs struct {
 	Status string `json:"status"`
 	Why    string `json:"why"`
 	Goal   string `json:"goal"`
+	// Waiting: a goal_update that says what the owner must give first.
+	Waiting bool `json:"waiting"`
 	// schedule
 	Action   string `json:"action"`
 	ID       string `json:"id"`
@@ -348,7 +351,7 @@ func (c a2aClient) call(tool string, a mcpArgs) (string, error) {
 	case "schedule":
 		return c.schedule(a)
 	case "goal_update":
-		return c.goalUpdate(a.Status, a.State, a.Summary, a.Goal)
+		return c.goalUpdate(a.Status, a.State, a.Summary, a.Goal, a.Waiting)
 	case "goal_propose":
 		return c.goalPropose(a.Title, a.Why)
 	case "task_update":

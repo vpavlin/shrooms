@@ -53,6 +53,18 @@ type Goal struct {
 	// the task (2026-12-17: the first real goal fanned out to four machines
 	// and showed none of their tasks).
 	Tasks []GoalTask `json:"tasks,omitempty"`
+	// Waiting is what the lead said it cannot go on without from the owner
+	// (goal_update with waiting): reminders stop until someone writes to
+	// the session after WaitingAt.
+	Waiting   string    `json:"waiting,omitempty"`
+	WaitingAt time.Time `json:"waiting_at,omitzero"`
+	// The reminders (supervise.go): how many since the lead last moved it
+	// on, when the last was sent, and that they ran out. Paused while the
+	// owner has stopped the session.
+	Nudges    int       `json:"nudges,omitempty"`
+	LastNudge time.Time `json:"last_nudge,omitzero"`
+	Stalled   bool      `json:"stalled,omitempty"`
+	Paused    time.Time `json:"paused,omitzero"`
 }
 
 // GoalTask is one task asked under a goal: MACHINE/SESSION:ID, and the task
@@ -62,6 +74,9 @@ type GoalTask struct {
 	Parent string    `json:"parent,omitempty"`
 	By     string    `json:"by,omitempty"`
 	At     time.Time `json:"at"`
+	// Ended: the note that it finished reached its asker here. Its lead is
+	// not reminded while a task it asked is still out.
+	Ended bool `json:"ended,omitempty"`
 }
 
 // GoalLine is a status line, newest last.
@@ -374,7 +389,7 @@ func titleFrom(text string) string {
 }
 
 // GoalStatus adds a status line to a goal.
-func (m *Manager) GoalStatus(id, by, text string) (Goal, error) {
+func (m *Manager) GoalStatus(id, by, text string, waiting bool) (Goal, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return Goal{}, errors.New("an empty status")
@@ -394,12 +409,56 @@ func (m *Manager) GoalStatus(id, by, text string) (Goal, error) {
 		if g.State == GoalProposed {
 			return errors.New("goal " + g.ID + " is only proposed: the owner has not taken it on yet")
 		}
-		g.Log = append(g.Log, GoalLine{At: time.Now(), By: by, Text: text})
+		now := time.Now()
+		g.Log = append(g.Log, GoalLine{At: now, By: by, Text: text})
 		if len(g.Log) > maxGoalLog {
 			g.Log = g.Log[len(g.Log)-maxGoalLog:]
 		}
+		// News is progress: the reminders start over. Waiting on the owner
+		// stops them until someone writes to the lead.
+		g.Nudges, g.Stalled = 0, false
+		if waiting {
+			g.Waiting, g.WaitingAt = text, now
+		}
 		return nil
 	})
+}
+
+// endedNote is a note that one of a session's tasks finished.
+var endedNote = regexp.MustCompile(`^\[shrooms task ([^\s\]]+) (completed|failed|canceled|rejected|expired)\]`)
+
+// goalTaskEnded marks a task recorded under a goal as finished, from the note
+// its asker got about it, so the goal's lead is reminded again once nothing
+// it asked is still out.
+func (m *Manager) goalTaskEnded(text string) {
+	mm := endedNote.FindStringSubmatch(text)
+	if mm == nil {
+		return
+	}
+	for _, g := range m.goals.list() {
+		for _, t := range g.Tasks {
+			if t.Ref == mm[1] && !t.Ended {
+				m.goals.change(g.ID, func(g *Goal) error {
+					for i := range g.Tasks {
+						if g.Tasks[i].Ref == mm[1] {
+							g.Tasks[i].Ended = true
+						}
+					}
+					return nil
+				})
+			}
+		}
+	}
+}
+
+// pauseGoals stops reminders for the goals a session leads: its owner
+// interrupted it.
+func (m *Manager) pauseGoals(session string) {
+	for _, g := range m.goals.list() {
+		if g.Session == session && g.State == GoalWorking {
+			m.goals.change(g.ID, func(g *Goal) error { g.Paused = time.Now(); return nil })
+		}
+	}
 }
 
 // SetGoalState moves a goal. The owner confirms a proposed goal (working),
@@ -454,7 +513,9 @@ func goalHeader(g Goal) string {
 	return fmt.Sprintf("[shrooms goal %s: %s]\n[This is a goal of the owner's and you lead it. Tasks you give other agents "+
 		"while working on it are linked to it by themselves. When something changes — a step done, a finding, a blocker — "+
 		"post a line or two with the shrooms tool goal_update; the owner reads those instead of this conversation. When it "+
-		"is finished, call goal_update with state \"proposed-done\" and a summary; the owner closes it.]\n\n", g.ID, g.Title)
+		"is finished, call goal_update with state \"proposed-done\" and a summary; the owner closes it. Carry it through to "+
+		"the end without stopping to ask whether to go on; stop only for what you cannot do without the owner, and say "+
+		"what with goal_update and waiting true.]\n\n", g.ID, g.Title)
 }
 
 // ArchiveGoal puts a done goal away, or brings it back.
@@ -610,13 +671,18 @@ func (h *handler) goal(w http.ResponseWriter, r *http.Request) {
 // goalStatus: POST {status}, a line in the goal's log, from a session working
 // under it or from the owner.
 func (h *handler) goalStatus(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Status string }
+	var req struct {
+		Status string
+		// Waiting: the status says what the lead cannot go on without from
+		// the owner. A string, as the cage's tool sends one; "true" or "1".
+		Waiting string
+	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
 	by, _ := h.goalCaller(r)
-	g, err := h.m.GoalStatus(r.PathValue("id"), by, req.Status)
+	g, err := h.m.GoalStatus(r.PathValue("id"), by, req.Status, req.Waiting == "true" || req.Waiting == "1")
 	if err != nil {
 		fail(w, goalErrCode(err), err)
 		return

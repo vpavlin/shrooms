@@ -132,3 +132,31 @@ already carries `shrooms/from`.
   sessions and tasks already are.
 - Work started before this, or by an agent too old to carry the metadata,
   stays outside any goal until attached by hand.
+
+## Amendment, 2026-12-21: a quiet lead is reminded
+
+The owner ran a long goal on bosgame-ab27/local, told it to carry on through
+review, testing and a demo, and it still stopped after every milestone to ask
+whether to go on. Tasks have had a watchdog for that since ADR-042
+(`supervise.go`); goals had none.
+
+- **The task watchdog reminds a goal's lead too.** A goal being worked whose
+  lead session sits idle (2 minutes for pi, 5 for Claude Code, with no prompt
+  waiting) is sent a reminder written by the agent, not a model: the goal,
+  what the owner asked and what the session last said, and that it should take
+  the next step, propose the goal done, or say what it needs. Same ladder,
+  hourly cap and stalled end as a task's; a stalled goal says so in its log.
+- **Not while it waits on someone.** Not while the session works on tasks of
+  its own (their reminders speak), not while a task it asked under the goal is
+  out (the note that the task ended marks it, `GoalTask.Ended`; one older
+  than a task's day no longer counts), not after the owner stopped the session
+  until someone writes to it, and not while it waits on the owner.
+- **Waiting on the owner is said, with `goal_update` and `waiting`.** The
+  status is what it needs (a decision, an answer, access); the reminders wait
+  until someone writes to the session. Asking whether to continue is not
+  waiting, and the goal's first turn says so: carry it through without
+  stopping to ask.
+- **A status line is progress:** it starts the reminders over, as does the lead
+  working on for two minutes after one.
+- Splitting a goal into tasks the lead gives itself was the other way, and
+  would have added bookkeeping for the same result.
