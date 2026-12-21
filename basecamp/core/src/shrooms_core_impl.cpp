@@ -140,7 +140,7 @@ std::string errorJson(const std::string& what, const std::string& detail)
  * Why a request did not produce a body.
  *
  * A bool would do for reading, and did. Writing needs the distinction: the
- * daemon may live on either of two socket paths, and falling back from one to
+ * daemon may live on another socket path, and falling back from one to
  * the other is only safe when the first was never reached. If the daemon
  * answered at all — even with a 500 — it may have already applied the change,
  * and retrying the same POST elsewhere would be a second write, not a retry.
@@ -346,7 +346,7 @@ std::string writeResult(RequestOutcome outcome, const std::string& body,
 }
 
 /**
- * A JSON POST to whichever of the two socket paths the daemon is on.
+ * A JSON POST to whichever socket path the daemon is on.
  *
  * The legacy path is only tried when the first was not reached at all, which is
  * the distinction RequestOutcome exists to draw. A daemon that answered has
