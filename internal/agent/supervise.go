@@ -95,6 +95,138 @@ func (m *Manager) superviseOnce(now time.Time) {
 		m.dispatch(s)
 		m.remind(s, now)
 	}
+	m.remindGoals(now)
+}
+
+// goalMovedOn is how long a lead has to work after a reminder for the goal to
+// count as moved on: its reminders start over.
+const goalMovedOn = 2 * time.Minute
+
+var (
+	// goalNudgeAfter is how long a goal's lead sits quiet before the first
+	// reminder: much longer than a task's, as a lead often stops for a good
+	// reason (the owner, 2026-12-21: "2 mins for the goal reminder is too
+	// fast - give it 10 or even 20").
+	goalNudgeAfter = 15 * time.Minute
+	// goalNudgeLadder is the wait before each next reminder; its length is
+	// how many there are before the goal is stalled.
+	goalNudgeLadder = []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour}
+)
+
+// remindGoals reminds the lead of each goal still being worked that went
+// quiet, as remind does for tasks (the owner, 2026-12-21: a long goal on
+// bosgame-ab27/local stopped after every milestone to ask whether to go on).
+// Not while the lead waits on the owner, on tasks it asked, or on its own
+// tasks' reminders; not after the owner stopped it, until someone writes.
+func (m *Manager) remindGoals(now time.Time) {
+	for _, g := range m.goals.list() {
+		if g.State != GoalWorking || g.Archived || g.Stalled {
+			continue
+		}
+		if s, ok := m.Get(g.Session); ok {
+			m.remindGoal(s, g, now)
+		}
+	}
+}
+
+func (m *Manager) remindGoal(s *Session, g Goal, now time.Time) {
+	in := s.Info()
+	if in.State != Idle || in.Pending > 0 {
+		return
+	}
+	s.mu.Lock()
+	lead := s.lead
+	s.mu.Unlock()
+	if lead != g.ID {
+		return // the session has moved on to another goal
+	}
+	for _, t := range m.tasks.list(s.Name()) {
+		if t.State == taskWorking && !t.Stalled {
+			return // its tasks' own reminders speak
+		}
+	}
+	for _, t := range g.Tasks {
+		if !t.Ended && now.Sub(t.At) < taskTTL {
+			return // waiting on a task it asked, which says when it ends
+		}
+	}
+	last := s.lastActivity()
+	quiet := now.Sub(last)
+	if quiet < goalNudgeAfter || in.Harness == "claude" && s.backgroundWork() {
+		return
+	}
+	clear := func(f func(*Goal)) {
+		if got, err := m.goals.change(g.ID, func(x *Goal) error { f(x); return nil }); err == nil {
+			g = got
+		}
+	}
+	if !g.Paused.IsZero() {
+		if !s.messageSince(g.Paused) {
+			return
+		}
+		clear(func(x *Goal) { x.Paused = time.Time{} })
+	}
+	if g.Waiting != "" {
+		if !s.messageSince(g.WaitingAt) {
+			return
+		}
+		// The owner answered: the session goes on from there.
+		clear(func(x *Goal) { x.Waiting, x.WaitingAt = "", time.Time{} })
+	}
+	if g.Nudges > 0 && last.Sub(g.LastNudge) > goalMovedOn {
+		clear(func(x *Goal) { x.Nudges = 0 })
+	}
+	if g.Nudges > 0 && now.Sub(g.LastNudge) < goalNudgeLadder[min(g.Nudges, len(goalNudgeLadder))-1] {
+		return
+	}
+	if g.Nudges >= len(goalNudgeLadder) {
+		clear(func(x *Goal) {
+			x.Stalled = true
+			x.Log = append(x.Log, GoalLine{At: now, By: "shrooms",
+				Text: fmt.Sprintf("stalled: %s stayed quiet after %d reminders", s.Name(), x.Nudges)})
+		})
+		s.mu.Lock()
+		s.record("goal", "shrooms", map[string]string{"id": g.ID, "title": g.Title, "state": "stalled"})
+		s.mu.Unlock()
+		return
+	}
+	if !m.nudges.allow(s.Name(), now) {
+		return
+	}
+	since := g.LastNudge
+	if since.IsZero() {
+		since = g.Created
+	}
+	text := goalNudgeText(g, quiet, s.lastWords(since))
+	s.mu.Lock()
+	err := s.send(text, "shrooms", map[string]any{"outside": true, "goal_nudge": g.ID})
+	s.mu.Unlock()
+	if err != nil {
+		m.log.Warn("could not remind a session of its goal", "session", s.Name(), "err", err)
+		return
+	}
+	m.nudges.note(s.Name(), now)
+	clear(func(x *Goal) { x.Nudges++; x.LastNudge = now })
+}
+
+// goalNudgeText is the reminder of a goal: written here, the same every time,
+// with what the owner asked and the last thing the lead said, and the two
+// ways to stop being reminded: finish it, or say what it needs.
+func goalNudgeText(g Goal, quiet time.Duration, lastWords string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[shrooms: a reminder, not a person] This session has been idle %s while leading the owner's goal %s, "+
+		"still being worked (reminder %d of %d):\n%q\n", quiet.Round(time.Minute), g.ID, g.Nudges+1, len(goalNudgeLadder), g.Title)
+	if g.Brief != "" && g.Brief != g.Title {
+		fmt.Fprintf(&b, "What the owner asked: %q\n", trim(g.Brief, 600))
+	}
+	if lastWords != "" {
+		fmt.Fprintf(&b, "Last you said: %q\n", trim(lastWords, 400))
+	}
+	b.WriteString("The owner wants it carried through to the end without being asked whether to go on. Take the next step now. " +
+		"When it is all done, propose it done with goal_update (state \"proposed-done\" and a summary). " +
+		"If you cannot go on without the owner (a decision, an answer, access), say what you need with goal_update and waiting true, " +
+		"and stop: the reminders wait until the owner writes.")
+	return b.String()
 }
 
 // expire closes the tasks open longer than taskTTL.

@@ -265,7 +265,7 @@ and docs/agents-together.md ("On the wire: A2A").
 | `GET /v1/goals` | | `{goals: [Goal]}`, newest first: the owner's goals this machine keeps, each led by one of its sessions (ADR-096). A Goal is `{id, session, title, state, why?, brief?, summary?, archived?, by, created, updated, log: [{at, by, text}], tasks: [{ref, parent?, by, at}]}`; `id` is `MACHINE/SESSION:gID`, and a path takes it URL-escaped or as this machine's `SESSION:gID`. `state` is `proposed`, `working`, `proposed-done` or `done`; waiting on the owner is the apps' to work out from the tasks under it |
 | `POST /v1/goals` | `{session, title?, text?, why?, proposed?}` | 201, the Goal. From a person: a goal led by `session`, `text` sent to it as the goal's first turn and kept as `brief` (the title, unless given, its first sentence, at most 60 characters), and the session's turns after it, the owner's included, run under it. From an agent's session (`X-Shrooms-From-Session`): only `proposed`, and only for itself (`goal_propose`), 403 otherwise; nothing runs until the owner moves it to `working`. Without `text`, a goal of the work already going: the turn running now, if under no goal, is taken under it |
 | `GET /v1/goals/{id}` | | the Goal; 404 if this machine does not keep it |
-| `POST /v1/goals/{id}/status` | `{status}` | 200, the Goal: a line in its log, by the calling session (`goal_update`) or the person. 409 for a goal still only proposed |
+| `POST /v1/goals/{id}/status` | `{status, waiting?}` | 200, the Goal: a line in its log, by the calling session (`goal_update`) or the person. A line starts the lead's reminders over; `waiting` (`"true"`) says the line is what the lead cannot go on without from the owner, and the reminders wait until someone writes to the session. 409 for a goal still only proposed |
 | `POST /v1/goals/{id}/state` | `{state, summary?}` | 200, the Goal. A person: `working` (confirms a proposed goal, or reopens one) or `done`; a session only `proposed-done`, with a summary (403 for anything else, 409 without a summary or when the goal is not being worked) |
 | `POST /v1/goals/{id}/tasks` | `{task, parent?}` | 200, the Goal: a task its asker asked under it (`MACHINE/SESSION:ID`), recorded once, so the goal lists it whatever the receiver's agent keeps. Sent by the asking session's process, or a cage's proxy |
 | `POST /v1/goals/{id}/archive` | `{archived}` | 200, the Goal: the owner puts a done goal away, or brings it back (403 from an agent's session, 409 for one not done). Reopening a goal unarchives it. Goals are never deleted |
@@ -507,8 +507,9 @@ guide):
   `folder`, `name`: a link on the mesh, ADR-079), `schedule` (`action`
   list, add, change or remove, and the routine: its own calendar, ADR-064),
   `goal_update` (`status`, a line in the log of the goal the turn runs
-  under, or of `goal` when named; `state` `proposed-done` with a `summary`
-  to propose it finished; ADR-096) and `goal_propose` (`title`, `why`: suggests a goal for the owner
+  under, or of `goal` when named; `waiting` when the line is what it needs
+  from the owner before it can go on; `state` `proposed-done` with a
+  `summary` to propose it finished; ADR-096) and `goal_propose` (`title`, `why`: suggests a goal for the owner
   to confirm, led by this session). Every ask made during a turn that runs
   under a goal carries it (`shrooms/goal`) and the task or goal it was asked
   from (`shrooms/parent`), filled in from the session's own agent, or by a
