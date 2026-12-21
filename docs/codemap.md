@@ -34,6 +34,8 @@ not described. That they are all here is checked; what they say is not.
 | `docs/` | Design notes, analyses and guides. |
 | `docs/adr/` | Architecture decision records, indexed in its README. |
 | `docs/agents/` | The Shrooms Agents guides: setup, using, together, cages. |
+| `examples/` | Things to copy rather than code to build. |
+| `examples/routines/` | Routines for agent sessions (ADR-099): a check, a prompt, and how to set them up. Nothing in the agent knows what they watch. |
 | `internal/` | The Go packages; each is listed below. |
 | `mobile/` | A separate Go module, the core the Android app binds (gomobile). |
 | `packaging/` | systemd units, shell completion, and installing a built release. |

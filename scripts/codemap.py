@@ -39,6 +39,8 @@ DIRS = {
     'basecamp-agents/agentbin': 'The agent, static, as a library of data `shrooms_agents_core` links and runs where no agent answers, so Basecamp alone runs agents (ADR-094).',
     'basecamp-agents/core': '`shrooms_agents_core`, the C++ module behind the Agents view: it reaches the agents, starts the one it ships where none runs, and serves `ai-session/1` (ADR-084, ADR-094).',
     'basecamp-agents/test': 'Its QML harness, and its core\'s check against a stand-in agent.',
+    'examples': 'Things to copy rather than code to build.',
+    'examples/routines': 'Routines for agent sessions (ADR-099): a check, a prompt, and how to set them up. Nothing in the agent knows what they watch.',
     'cmd': 'The commands; each is a Go package below.',
     'deploy': 'Running pieces of the mesh elsewhere.',
     'deploy/akash': 'A blind relay on Akash.',
