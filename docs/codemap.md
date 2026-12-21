@@ -16,7 +16,8 @@ not described. That they are all here is checked; what they say is not.
 | `assets/` | Logos and icons, and the scripts that draw them. |
 | `basecamp/` | The Shrooms Basecamp view (`Main.qml`) and what it is built from. |
 | `basecamp-agents/` | The Shrooms Agents Basecamp view; it also answers other apps' requests for AI (ADR-084). |
-| `basecamp-agents/core/` | `shrooms_agents_core`, the C++ module behind the Agents view: it reaches the agents, and serves `ai-session/1` (ADR-084). |
+| `basecamp-agents/agentbin/` | The agent, static, as a library of data `shrooms_agents_core` links and runs where no agent answers, so Basecamp alone runs agents (ADR-094). |
+| `basecamp-agents/core/` | `shrooms_agents_core`, the C++ module behind the Agents view: it reaches the agents, starts the one it ships where none runs, and serves `ai-session/1` (ADR-084, ADR-094). |
 | `basecamp-agents/test/` | Its QML harness, and its core's check against a stand-in agent. |
 | `basecamp/core/` | `shrooms_core`, the C++ module behind the Shrooms view: it reaches the daemon. |
 | `basecamp/test/` | The views' test harnesses, run by `check.sh` in CI. |
@@ -92,6 +93,7 @@ not described. That they are all here is checked; what they say is not.
 | `internal/resolvconf` | Package resolvconf reads the name servers the machine itself resolves with. |
 | `internal/rln` | Package rln answers the RLN questions of the delivery library's plugin (liblogosdelivery_rln.h) for the daemon, through a helper on the host (ADR-086, stage 2). |
 | `internal/service` | Package service publishes local ports on the mesh under their own names. |
+| `internal/sock` | Package sock holds the daemon's control socket paths so the CLI, the agent, and the tests share one definition per platform. |
 | `internal/state` | Package state handles on-disk configuration and persistent device state. |
 | `internal/topic` | Package topic derives the mesh's rotating rendezvous content topics. |
 | `internal/ustack` | Package ustack is a userspace TCP stack holding this device's own overlay addresses, for a process that cannot use the kernel's: the Android app, which is outside its own tunnel (ADR-083). |

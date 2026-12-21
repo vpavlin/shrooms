@@ -1,7 +1,7 @@
 {
   "name": "shrooms_agents_core",
   "display_name": "Shrooms Agents Core",
-  "version": "0.1.1",
+  "version": "0.3.1",
   "type": "core",
   "interface": "universal",
   "category": "network",
@@ -13,12 +13,19 @@
       "build": [],
       "runtime": []
     },
-    "external_libraries": [],
+    "external_libraries": [
+      {
+        "name": "shroomsagentblob"
+      }
+    ],
     "cmake": {
       "find_packages": [],
       "extra_sources": [],
       "extra_include_dirs": [],
       "extra_link_libraries": []
     }
-  }
+  },
+  "optional_dependencies": [
+    "ai_gateway_core"
+  ]
 }

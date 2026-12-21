@@ -211,6 +211,9 @@ func (m *Manager) upstreams(sealed bool, harness string) map[string]upstream {
 		h.Set("X-Api-Key", k)
 		return nil
 	}}
+	if u, ok := m.basecampUpstream(); ok {
+		ups[BasecampUpstream] = u
+	}
 	if m.upstreamBase != nil {
 		for name, u := range ups {
 			if b := m.upstreamBase(name); b != "" {
@@ -350,8 +353,13 @@ func (m *Manager) gatewayClient() *http.Client {
 // keeps it (~/.claude/.credentials.json), read fresh each time. The gateway
 // never renews it: renewing replaces the refresh token, and racing the
 // owner's own Claude sessions at it could log them out. When it is about to
-// run out, Claude Code is asked to renew it (claude auth status), with its
-// own locking, and the file is read again.
+// run out, Claude Code is asked to renew it, with its own locking, and the
+// file is read again: first `claude auth status`, then, when that left it as
+// it was, the smallest real request Claude Code can make. Claude Code 2.1.348
+// answers auth status from the file without renewing anything, and on
+// bosgame-ab27 (2026-12-18) the login ran out at 19:52 with its refresh token
+// unused: every caged Claude session failed with 502 until a request made by
+// hand renewed it.
 func (m *Manager) claudeLogin() (string, error) {
 	read := func() (string, time.Time, error) {
 		home, _ := os.UserHomeDir()
@@ -383,6 +391,13 @@ func (m *Manager) claudeLogin() (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		exec.CommandContext(ctx, bin, "auth", "status").Run()
 		cancel()
+		if token, exp, err = read(); err == nil && time.Until(exp) <= 2*time.Minute {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			cmd := exec.CommandContext(ctx, bin, "-p", "Reply with: ok", "--model", "haiku", "--max-turns", "1")
+			cmd.Dir = os.TempDir()
+			cmd.Run()
+			cancel()
+		}
 	}
 	if token, exp, err = read(); err == nil && time.Until(exp) <= 0 {
 		return "", errors.New("this machine's Claude login has run out and was not renewed: run claude on it once, or claude /login")

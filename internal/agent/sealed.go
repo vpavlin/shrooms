@@ -288,7 +288,19 @@ func (m *Manager) gatewayFor(s *Session) (env, files map[string]string, ok bool)
 		return nil, nil, false
 	}
 	env, files = g.GatewayEnv(s.cage.Sealed), g.GatewayFiles(s.cage.Sealed)
+	if bg := m.BasecampGatewayConfig(); bg != nil {
+		if b, is := s.harness.(basecampProvided); is {
+			files = b.WithBasecamp(files, bg.Models)
+		}
+	}
 	return env, files, len(env)+len(files) > 0
+}
+
+// basecampProvided is a harness that can be told about AI Gateway's models
+// (basecampgw.go) as a provider of its own: given its gateway files, it
+// returns them with the provider added.
+type basecampProvided interface {
+	WithBasecamp(files map[string]string, models []GatewayModel) map[string]string
 }
 
 // cageRules is the nftables ruleset set inside a cage from outside. Every

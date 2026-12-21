@@ -148,7 +148,7 @@ func TestTheOwnerDecidesOnEachCage(t *testing.T) {
 	m.Create("publisher", t.TempDir())
 	pub, _ := m.Get("publisher")
 
-	held, err := m.SubmitHeld(pub, "m1", "laptop (laptop/fileware, in a cage)", "laptop/fileware", "publish this", "Publish", nil)
+	held, err := m.SubmitHeld(pub, "m1", "laptop (laptop/fileware, in a cage)", "laptop/fileware", "publish this", "Publish", nil, TurnContext{})
 	if err != nil || held.State != taskAuthRequired {
 		t.Fatalf("not held: %+v %v", held, err)
 	}

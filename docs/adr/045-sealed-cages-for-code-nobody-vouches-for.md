@@ -27,8 +27,13 @@ on 2026-10-09, an ordinary cage still:
 - **The internet and nothing local.** An nftables rule in the cage's network
   namespace, set from outside on every start as for the agent port: private,
   mesh (IPv6 and its IPv4), link-local, multicast and loopback-range
-  addresses refused; DNS, the cage's own loopback (an app it runs to test)
-  and the ICMPv6 IPv6 needs let through.
+  addresses refused; the cage's own loopback (an app it runs to test) and the
+  ICMPv6 IPv6 needs let through. DNS was let through to any address at first,
+  which reached the LAN's router on port 53; since 2026-10-13 a sealed cage
+  asks public resolvers (1.1.1.1, 9.9.9.9) and has no local exception at all
+  (`sealedResolvers`, `cageRules`). Everything public stays reachable, on any
+  port: "sealed" keeps a cage off this machine, the LAN and the mesh, not off
+  the internet.
 - **A credential of its own.** Claude Code on the machine's sealed token
   (`claude setup-token`, revocable from the owner's account), with its
   settings and transcripts in a directory of its own. None of `~/.claude`,

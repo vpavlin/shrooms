@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -172,12 +173,12 @@ func TestRefusedBacksOff(t *testing.T) {
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := ln.Addr().String()
 	ln.Close() // nothing listens: refused
-	dials := 0
+	var dials atomic.Int32
 	s := New("", laptopView, nil)
 	now := time.Now()
 	s.now = func() time.Time { return now }
 	s.Dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
-		dials++
+		dials.Add(1)
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}
 	if _, err := s.Send(Request{Text: "x", To: []string{"phone"}}); err != nil {
@@ -189,13 +190,22 @@ func TestRefusedBacksOff(t *testing.T) {
 		t.Fatalf("error %q", e)
 	}
 	s.flush(context.Background())
-	if dials != 1 {
-		t.Fatalf("%d tries within the backoff", dials)
+	if dials.Load() != 1 {
+		t.Fatalf("%d tries within the backoff", dials.Load())
 	}
 	now = now.Add(31 * time.Second)
 	s.flush(context.Background())
-	if dials != 2 {
-		t.Fatalf("%d tries after it", dials)
+	if dials.Load() != 2 {
+		t.Fatalf("%d tries after it", dials.Load())
+	}
+	// A new clip is someone trying now: it goes at once, and the older one
+	// with it, whatever backoff the recipient earned.
+	if _, err := s.Send(Request{Text: "y", To: []string{"phone"}}); err != nil {
+		t.Fatal(err)
+	}
+	s.flush(context.Background())
+	if dials.Load() != 4 {
+		t.Fatalf("%d tries after a new clip, want 4", dials.Load())
 	}
 }
 
