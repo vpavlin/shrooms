@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -44,8 +45,21 @@ func Handler(log *slog.Logger, m *Manager, who Who) http.Handler {
 	}))
 	mux.HandleFunc("GET /v1/harnesses", func(w http.ResponseWriter, r *http.Request) {
 		// With whether sessions can be caged here, for "+ session".
-		writeJSON(w, http.StatusOK, map[string]any{"harnesses": m.Harnesses(), "cage": m.Cages.Status()})
+		// And whether Claude Code is logged in here, so "+ session" can offer
+		// to log it in rather than start a session that cannot answer.
+		writeJSON(w, http.StatusOK, map[string]any{"harnesses": m.Harnesses(), "cage": m.Cages.Status(),
+			"claude_login": m.ClaudeLogin(r.Context(), false)})
 	})
+	// AI Gateway as a model upstream (basecampgw.go, ADR-094): over the
+	// agent's socket only.
+	mux.HandleFunc("GET /v1/llm/basecamp", h.basecampGateway)
+	mux.HandleFunc("PUT /v1/llm/basecamp", h.basecampGateway)
+	mux.HandleFunc("DELETE /v1/llm/basecamp", h.basecampGateway)
+	// Logging this machine's Claude Code in from the apps (login.go, ADR-081).
+	mux.HandleFunc("GET /v1/claude/login", h.claudeLogin)
+	mux.HandleFunc("POST /v1/claude/login", h.claudeLoginStart)
+	mux.HandleFunc("POST /v1/claude/login/{id}/code", h.claudeLoginCode)
+	mux.HandleFunc("DELETE /v1/claude/login", h.claudeLoginCancel)
 	mux.HandleFunc("POST /v1/sessions", h.create)
 	mux.HandleFunc("DELETE /v1/sessions/{name}", h.remove)
 	mux.HandleFunc("PATCH /v1/sessions/{name}", h.update)
@@ -90,6 +104,14 @@ func Handler(log *slog.Logger, m *Manager, who Who) http.Handler {
 	// Tasks (tasks.go): the apps' list, and the worker's word on one.
 	mux.HandleFunc("GET /v1/tasks", gzipped(h.tasksList))
 	mux.HandleFunc("POST /v1/tasks/{id}", h.taskUpdate)
+	mux.HandleFunc("GET /v1/goals", h.goalsHandler)
+	mux.HandleFunc("POST /v1/goals", h.goalsHandler)
+	mux.HandleFunc("GET /v1/goals/{id}", h.goal)
+	mux.HandleFunc("POST /v1/goals/{id}/status", h.goalStatus)
+	mux.HandleFunc("POST /v1/goals/{id}/state", h.goalState)
+	mux.HandleFunc("POST /v1/goals/{id}/tasks", h.goalTask)
+	mux.HandleFunc("POST /v1/goals/{id}/archive", h.goalArchive)
+	mux.HandleFunc("GET /v1/sessions/{name}/context", h.sessionContext)
 	// The asker's acknowledgement, as A2A's AckTask, for apps whose way to an
 	// agent is the /v1 API (Basecamp's core forwards nothing else).
 	mux.HandleFunc("POST /v1/tasks/{id}/ack", h.taskAck)
@@ -285,6 +307,8 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 		Responsibilities *[]string `json:"responsibilities"`
 		// Whether other agents may start it fresh (ADR-072).
 		FreshByAgents *bool `json:"fresh_by_agents"`
+		// What a message sent while it works does: steer or queue (ADR-097).
+		WhileWorking *string `json:"while_working"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -317,6 +341,13 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.log.Info("fresh by agents", "session", s.Name(), "on", *req.FreshByAgents, "by", h.caller(r))
+	}
+	if req.WhileWorking != nil {
+		if err := s.SetWhileWorking(*req.WhileWorking, h.caller(r)); err != nil {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
+		h.log.Info("while working", "session", s.Name(), "how", *req.WhileWorking, "by", h.caller(r))
 	}
 	if req.Model != nil {
 		if err := s.SetModel(*req.Model, h.caller(r)); err != nil {
@@ -400,6 +431,16 @@ func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"path": path})
 }
 
+// readAway reads an upload this handler is refusing or does not need, up to
+// MaxUpload, so its sender is answered. net/http reads on past an unread body
+// only so far, then closes the connection under the sender, who is still
+// writing: the apps saw "Connection reset by peer" for a voice note sent to a
+// machine without speech-to-text, and for one sent twice, instead of the
+// answer (bosgame-ab27, 2026-12-17).
+func readAway(r *http.Request) {
+	io.Copy(io.Discard, io.LimitReader(r.Body, MaxUpload))
+}
+
 // transcribe keeps a voice note like any other file and returns its text,
 // transcribed on this machine: ?name=<file name>&lang=<code or auto>. The
 // phone puts the text in the message box, to be read and corrected first.
@@ -409,6 +450,7 @@ func (h *handler) transcribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.m.STT == nil {
+		readAway(r)
 		fail(w, http.StatusNotImplemented, fmt.Errorf("no speech-to-text on this machine: see shrooms-agent --help (-stt-model)"))
 		return
 	}
@@ -529,9 +571,49 @@ func (h *handler) message(w http.ResponseWriter, r *http.Request) {
 	}
 	// ID, from the device's outbox, makes sending again harmless: one
 	// already taken answers 200 {"duplicate":true} and is not sent twice.
-	var req struct{ Text, ID string }
+	var req struct{ Text, ID, Goal, Parent string }
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	// "Goal: …" from the owner is a goal (ADR-096), from any app; from an
+	// agent's session it is only words.
+	if rest, ok := goalPrefix(req.Text); ok {
+		if sender, _ := h.sender(r); sender == "" {
+			s.mu.Lock()
+			dup := s.seen(req.ID)
+			s.mu.Unlock()
+			if dup {
+				writeJSON(w, http.StatusOK, map[string]bool{"duplicate": true})
+				return
+			}
+			g, err := h.m.NewGoal(s, "", rest, "", h.caller(r), req.ID, false)
+			if err != nil {
+				fail(w, http.StatusConflict, err)
+				return
+			}
+			writeJSON(w, http.StatusAccepted, map[string]any{"goal": g})
+			return
+		}
+	}
+	// A note about a task this session asked runs under the goal that task
+	// served (ADR-096): said by the worker's agent, or, from an older one,
+	// found among the tasks this machine's goals recorded. Under the goal the
+	// session leads now, a reply to an earlier goal's task was reported to the
+	// wrong goal (bosgame-ab27/bosgame, 2026-12-17).
+	if link := h.m.noteGoal(s, req.Text, linkFrom(map[string]any{"shrooms/goal": req.Goal, "shrooms/parent": req.Parent})); link.Goal != "" {
+		s.mu.Lock()
+		dup := s.seen(req.ID)
+		s.mu.Unlock()
+		if dup {
+			writeJSON(w, http.StatusOK, map[string]bool{"duplicate": true})
+			return
+		}
+		if err := s.SendTurn(req.Text, h.caller(r), req.ID, link.Goal, link.Parent); err != nil {
+			fail(w, http.StatusConflict, err)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	dup, err := s.SendID(req.Text, h.caller(r), req.ID)
@@ -573,6 +655,7 @@ func (h *handler) voice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.m.STT == nil {
+		readAway(r)
 		fail(w, http.StatusNotImplemented, fmt.Errorf("no speech-to-text on this machine: see shrooms-agent --help (-stt-model)"))
 		return
 	}
@@ -581,6 +664,7 @@ func (h *handler) voice(w http.ResponseWriter, r *http.Request) {
 	dup := s.seen(id)
 	s.mu.Unlock()
 	if dup {
+		readAway(r)
 		writeJSON(w, http.StatusOK, map[string]bool{"duplicate": true})
 		return
 	}

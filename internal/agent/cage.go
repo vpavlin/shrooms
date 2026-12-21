@@ -19,6 +19,7 @@ package agent
 // as one that is not. Nothing else of the owner's home is there.
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -27,6 +28,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,7 +105,17 @@ func newCage(asked *Cage, session string) *Cage {
 // Without it pasta copies the addresses and routes of one of the machine's
 // interfaces — a mesh's, on a machine with no IPv6 default route — and the
 // other meshes, and this machine's own agent on that one, are not reachable.
-const cageNetwork = "pasta:-a,fd5e:ca9e:1::2,-g,fd5e:ca9e:1::1"
+//
+// IPv4 is named too. With only the IPv6 address given, pasta on k11 (pasta
+// 2026-10-02) gave the cage no IPv4 at all. The laptop's copied the machine's.
+// On a machine with no global IPv6, which is most of them, a cage was then
+// offline: no route to anything, and the resolver podman hands it is IPv4
+// (2026-12-15, k11/main, after caged-lab's "verified" links turned out never
+// to have been fetched). 10.0.2.0/24 is slirp's old default; pasta translates
+// at the socket level, so the address only has to be the cage's own. A
+// sealed cage's rules refuse 10/8 as a destination, which the gateway never
+// is for traffic leaving the machine.
+const cageNetwork = "pasta:-a,fd5e:ca9e:1::2,-g,fd5e:ca9e:1::1,-a,10.0.2.15,-n,24,-g,10.0.2.2"
 
 // Cages is what this machine makes cages with.
 type Cages struct {
@@ -132,6 +144,10 @@ type Cages struct {
 	mu       sync.Mutex
 	building bool
 	buildErr string
+	// While building: since when, and the last step podman reported, for the
+	// apps to show while the first cage waits (buildProgress).
+	buildSince time.Time
+	buildStep  string
 }
 
 // CageInfo is a session's cage as the list shows it.
@@ -165,12 +181,18 @@ type CageStatus struct {
 	// it. SharedRoot is podman's directory of volumes on this machine, so the
 	// app can show where a session's folder is (SharedRoot/VOLUME/_data)
 	// rather than making someone find a volume by hand; "" when unknown.
-	Shared     bool   `json:"shared,omitempty"`
-	SharedIn   string `json:"shared_in,omitempty"`
-	SharedRoot string `json:"shared_root,omitempty"`
-	Ready      bool   `json:"ready"`              // the image is there
-	Building   bool   `json:"building,omitempty"` // it is being built
-	Error      string `json:"error,omitempty"`    // why the last build failed
+	Shared   bool   `json:"shared,omitempty"`
+	SharedIn string `json:"shared_in,omitempty"`
+	// While Building: when it started and the step it is on ("STEP 4/9:
+	// installing pi"). The first cage on a machine waits minutes for an image
+	// of about 850 MB, most of it downloaded; without these the session only
+	// looked asleep (2026-12-16).
+	BuildingSince time.Time `json:"building_since,omitzero"`
+	BuildStep     string    `json:"build_step,omitempty"`
+	SharedRoot    string    `json:"shared_root,omitempty"`
+	Ready         bool      `json:"ready"`              // the image is there
+	Building      bool      `json:"building,omitempty"` // it is being built
+	Error         string    `json:"error,omitempty"`    // why the last build failed
 }
 
 // NewCages finds podman; nil when the machine has none.
@@ -219,7 +241,17 @@ func (c *Cages) startCage(ctx context.Context, name string) error {
 		return nil
 	}
 	if err := start(); err != nil {
-		return err
+		// Left half-stopped: its agent ended while stopping it, as one the
+		// Agents core runs does when Basecamp closes (ADR-094). podman then
+		// refuses to start it ("container state improper") until it is
+		// stopped properly (2026-12-16).
+		if !strings.Contains(err.Error(), "state improper") {
+			return err
+		}
+		c.run(ctx, "stop", "-t", "3", name)
+		if err := start(); err != nil {
+			return err
+		}
 	}
 	if c.hasNetwork(ctx, name) {
 		return nil
@@ -305,6 +337,7 @@ func (c *Cages) Status() CageStatus {
 	volumes := c.volumesPath()
 	c.mu.Lock()
 	st := CageStatus{Available: true, Image: c.Image, Building: c.building, Error: c.buildErr,
+		BuildingSince: c.buildSince, BuildStep: c.buildStep,
 		Images: []string{c.Image}, Nix: nixHere(), Sealed: tokenIn(c.SealedToken) || claudeLoginHere()}
 	c.mu.Unlock()
 	for _, im := range []string{WorkbenchImage, DesktopImage} {
@@ -390,6 +423,7 @@ func (c *Cages) Prepare(image string, log func(msg string, args ...any)) {
 		return
 	}
 	c.building, c.buildErr = true, ""
+	c.buildSince, c.buildStep = time.Now().UTC(), "starting"
 	c.mu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
@@ -400,11 +434,38 @@ func (c *Cages) Prepare(image string, log func(msg string, args ...any)) {
 		cmd := exec.CommandContext(ctx, c.Podman, "build", "--network", "host", "--target", target,
 			"--label", workbenchLabel+"="+workbenchHash(), "-t", image, "-f", "-", os.TempDir())
 		cmd.Stdin = bytes.NewReader(workbenchContainerfile)
-		out, err := cmd.CombinedOutput()
+		// Read as it comes, for the step it is on; the tail kept for an error.
+		pr, pw := io.Pipe()
+		cmd.Stdout, cmd.Stderr = pw, pw
+		var tail []string
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			sc := bufio.NewScanner(pr)
+			sc.Buffer(make([]byte, 64<<10), 1<<20)
+			for sc.Scan() {
+				line := strings.TrimSpace(sc.Text())
+				if line == "" {
+					continue
+				}
+				tail = append(tail, line)
+				if len(tail) > 20 {
+					tail = tail[1:]
+				}
+				if step := buildStep(line); step != "" {
+					c.mu.Lock()
+					c.buildStep = step
+					c.mu.Unlock()
+				}
+			}
+		}()
+		err := cmd.Run()
+		pw.Close()
+		<-done
 		c.mu.Lock()
-		c.building = false
+		c.building, c.buildStep, c.buildSince = false, "", time.Time{}
 		if err != nil {
-			c.buildErr = "building the workbench image: " + lastLine(strings.TrimSpace(string(out)))
+			c.buildErr = "building the workbench image: " + lastLine(strings.Join(tail, "\n"))
 		}
 		c.mu.Unlock()
 		log("workbench image", "image", image, "err", err)
@@ -1246,4 +1307,35 @@ func (m *Manager) carryProjectTrust(s *Session, container string) {
 	if c, ok := s.harness.(Cageable); ok {
 		c.CageTrust(m.cageFacts(s, s.harness.Name()))
 	}
+}
+
+// buildStep is a line of podman's build output worth showing, said plainly,
+// or "": its steps ("STEP 4/9: RUN npm install …"), and the downloads of the
+// base image's layers.
+func buildStep(line string) string {
+	if strings.HasPrefix(line, "STEP ") {
+		n, rest, _ := strings.Cut(strings.TrimPrefix(line, "STEP "), ": ")
+		what := rest
+		switch {
+		case strings.HasPrefix(rest, "FROM "):
+			what = "the base image"
+		case strings.Contains(rest, "pi-coding-agent"):
+			what = "installing pi"
+		case strings.Contains(rest, "apt-get"):
+			what = "installing tools"
+		case strings.Contains(rest, "githubcli") || strings.Contains(rest, "gh "):
+			what = "installing the GitHub CLI"
+		case strings.HasPrefix(rest, "COMMIT"):
+			what = "saving the image"
+		default:
+			if len(what) > 60 {
+				what = what[:60] + "…"
+			}
+		}
+		return "step " + n + ": " + what
+	}
+	if strings.HasPrefix(line, "Copying blob ") || strings.HasPrefix(line, "Trying to pull ") {
+		return "downloading the base image"
+	}
+	return ""
 }
