@@ -237,7 +237,9 @@ fun withStar(hosts: List<AgentHost>, host: String, session: String, on: Boolean)
 
 /** A session to open straight away — from a notification. */
 /** A session to open; [jump] is a task id whose arrival it opens at (AgentTasks). */
-data class OpenSession(val address: String, val host: String, val mesh: String, val session: String, val jump: String = "")
+data class OpenSession(val address: String, val host: String, val mesh: String, val session: String, val jump: String = "",
+                       /** A settings row to open it on, "" for none (from the routines overview). */
+                       val settings: String = "")
 
 /**
  * What is written for each session and not sent yet. One box for every
@@ -491,6 +493,8 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
     var addingMachine by remember { mutableStateOf(false) }
     var voiceOpen by remember { mutableStateOf(false) }
     var usageOpen by remember { mutableStateOf(false) }
+    // Every routine on every machine (ADR-099).
+    var routinesOpen by remember { mutableStateOf(false) }
     // The tasks between agents (AgentTasks): open, opened from, and how many wait on a person.
     var tasksOpen by remember { mutableStateOf(false) }
     var fromTasks by remember { mutableStateOf(false) }
@@ -545,6 +549,15 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
             UsageScreen(hosts.orEmpty()) { usageOpen = false }
             return@Box
         }
+        if (routinesOpen && open == null) {
+            BackHandler { routinesOpen = false }
+            RoutinesScreen(onMesh(hosts.orEmpty(), meshPick), onOpen = { r ->
+                // Back from the session goes to the list, as from a task.
+                routinesOpen = false
+                open = OpenSession(r.address, r.host, r.mesh, r.session, settings = "routines")
+            }) { routinesOpen = false }
+            return@Box
+        }
         val o = open
         if (o != null) {
             // A session opened from the tasks goes back to them.
@@ -592,6 +605,7 @@ fun AgentsScreen(peers: List<Peer>, onClose: () -> Unit, initial: OpenSession? =
                     when (glance?.second) { 2 -> Palette.Rust; 1 -> Palette.Amber; else -> Palette.Ash }) { usageOpen = true }
                 // Amber with a count while a task waits on a person.
                 Link(if (needsYou > 0) "tasks · $needsYou" else "tasks", if (needsYou > 0) Palette.Amber else Palette.Ash) { tasksOpen = true }
+                Link("routines", Palette.Ash) { routinesOpen = true }
                 Link("voice", Palette.Ash) { voiceOpen = true }
                 Link("updates", Palette.Ash) { backgroundOpen = true }
                 Link("close", Palette.Ash) { onClose() }
@@ -1145,7 +1159,9 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
     var filesOpen by remember { mutableStateOf(false) }
     var cagedOpen by remember { mutableStateOf(false) }
     // The settings page, open on the row named ("" for none), or closed.
-    var settingsAt by remember { mutableStateOf<String?>(null) }
+    var settingsAt by remember { mutableStateOf<String?>(o.settings.ifEmpty { null }) }
+    // Its routines (ADR-099), as last read: for the row's summary.
+    var routinesSeen by remember { mutableStateOf<List<Routine>?>(null) }
     // How many of the last events are loaded: 0 is everything, once asked for;
     // more, to reach a search result further back.
     var tail by remember(o) { mutableStateOf(SESSION_TAIL) }
@@ -1588,6 +1604,13 @@ private fun SessionScreen(o: OpenSession, onBack: () -> Unit, onRenamed: (String
                     val last = maxOf(info?.lastSeq ?: 0, events.lastOrNull()?.seq ?: 0)
                     Speech.setAutoPlay(ctx, o.host, o.session, !autoPlay, last)
                 })
+                LaunchedEffect(Unit) {
+                    routinesSeen = withContext(Dispatchers.IO) { runCatching { client.routines(o.session).first }.getOrNull() }
+                }
+                SettingRow("routines", routinesSeen?.let { Routines.summary(it) } ?: "…",
+                    open = open == "routines", onClick = { toggle("routines") }) {
+                    RoutinesPanel(client, o.session) { routinesSeen = it }
+                }
 
                 SettingsHead("WHAT IT IS")
                 SettingRow("name", o.session, open = open == "name", onClick = { toggle("name") }) {
