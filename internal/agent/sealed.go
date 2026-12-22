@@ -65,15 +65,25 @@ func tokenIn(path string) bool {
 }
 
 // canSeal: whether a session of this harness, in this directory, can be
-// sealed here: Claude Code, in a project of its own, with a credential the
-// gateway holds for it (ADR-059): the machine's sealed token, or the
-// owner's own Claude login. Neither goes into the cage.
+// sealed here: in a project of its own, and with its model reached through
+// the gateway (ADR-059), which holds every credential. For Claude Code, the
+// machine's sealed token or the owner's own Claude login; for any other
+// harness, the gateway with the agent's binary to forward to it, and the key
+// for its provider where the agent keeps it. Nothing goes into the cage.
+//
+// Claude Code only, until 2026-12-22: "pi would need the owner's model keys",
+// which stopped being true with the gateway. The owner, asked to keep it:
+// "We should allow any harness and any provider for sealed cages. Why would
+// we not allow that?" (ADR-045 amended).
 func (m *Manager) canSeal(harness, dir string) error {
-	if harness != "claude" {
-		return errors.New("sealed cages run Claude Code only: pi would need the owner's model keys")
-	}
 	if err := sealableDir(dir); err != nil {
 		return err
+	}
+	if harness != "claude" {
+		if m.Self == "" {
+			return fmt.Errorf("a sealed %s session reaches its model through the gateway, which needs the agent's own binary in the cage", harness)
+		}
+		return nil
 	}
 	if _, err := m.sealedToken(); err == nil {
 		return nil
@@ -135,18 +145,22 @@ func (m *Manager) sealedConfigDir(container string) string {
 
 // sealedMounts are all a sealed cage sees of the machine.
 func (m *Manager) sealedMounts(s *Session) ([]mount, error) {
-	if s.harness.Name() != "claude" {
-		return nil, errors.New("sealed cages run Claude Code only: pi would need the owner's model keys")
-	}
+	claude := s.harness.Name() == "claude"
 	cfg := m.sealedConfigDir(s.cage.Container)
 	out := s.cage.Outbox
-	for _, d := range []string{cfg, out} {
+	dirs := []string{out}
+	if claude {
+		dirs = append(dirs, cfg)
+	}
+	for _, d := range dirs {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
 	}
-	if err := carryConversation(s.convID, cfg); err != nil {
-		return nil, fmt.Errorf("carrying the conversation into the sealed cage: %w", err)
+	if claude {
+		if err := carryConversation(s.convID, cfg); err != nil {
+			return nil, fmt.Errorf("carrying the conversation into the sealed cage: %w", err)
+		}
 	}
 	// What a reader of the outbox must remember.
 	note := filepath.Join(out, "README-UNTRUSTED.txt")
@@ -164,18 +178,27 @@ func (m *Manager) sealedMounts(s *Session) ([]mount, error) {
 	ms := []mount{
 		{path: s.dir},
 		{path: up, ro: true},
-		{path: cfg, at: sealedHome + "/.claude"},
 		{path: out, at: SealedOutboxIn},
 		// Read-only: a socket to talk to, not the agent's state to write in
 		// or the socket to unlink — connect() works through it (2026-10-13).
 		{path: pd, at: CageProxyDir, ro: true},
 	}
+	if claude {
+		ms = append(ms, mount{path: cfg, at: sealedHome + "/.claude"})
+	} else if sc, ok := s.harness.(SealedCageable); ok {
+		// Its own home and nothing of the owner's settings (SealedCageable).
+		ms = append(ms, sc.SealedMounts(m.cageFacts(s, s.harness.Name()))...)
+	} else {
+		return nil, fmt.Errorf("%s cannot be sealed: it does not say what its sealed cage needs", s.harness.Title())
+	}
 	// NOT the shared folder, not even read-only. A sealed cage holds code nobody
 	// vouches for (ADR-045: "the internet and nothing local"), and the danger
 	// there is EXFILTRATION, not poisoning - so read-only does not help it. What
 	// a sealed cage may reach is stripped, not narrowed.
-	if bin, err := claudeProgram(m.binOf("claude")); err == nil {
-		ms = append(ms, mount{path: filepath.Dir(bin), ro: true})
+	if claude {
+		if bin, err := claudeProgram(m.binOf("claude")); err == nil {
+			ms = append(ms, mount{path: filepath.Dir(bin), ro: true})
+		}
 	}
 	if m.Self != "" {
 		if self, err := filepath.EvalSymlinks(m.Self); err == nil {
@@ -246,6 +269,30 @@ func copyTree(src, dst string) error {
 // sealedEnv is all a sealed cage's harness is given: its token, who it is,
 // where its socket is. Nothing from the agent's environment.
 func (m *Manager) sealedEnv(s *Session) (map[string]string, error) {
+	if s.harness.Name() != "claude" {
+		// Another harness keeps its home where the owner's is, as caged: its
+		// private directories are mounted at those paths and nothing else of
+		// the home is. Its model only through the gateway: no key, no
+		// fallback.
+		home, _ := os.UserHomeDir()
+		env := map[string]string{
+			"HOME":                  home,
+			"IS_SANDBOX":            "1",
+			"SHROOMS_AGENT_SESSION": s.Name(),
+			"SHROOMS_AGENT_PROXY":   CageProxyDir + "/proxy.sock",
+			"SHROOMS_OUTBOX":        SealedOutboxIn,
+			"PATH":                  cagePath(home, false),
+			"LANG":                  "C.UTF-8",
+		}
+		if !s.cageGateway {
+			return nil, fmt.Errorf("a sealed %s session has no way to its model without the gateway", s.harness.Title())
+		}
+		genv, _, _ := m.gatewayFor(s)
+		for k, v := range genv {
+			env[k] = v
+		}
+		return env, nil
+	}
 	env := map[string]string{
 		"HOME":                  sealedHome,
 		"CLAUDE_CONFIG_DIR":     sealedHome + "/.claude",

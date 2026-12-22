@@ -168,6 +168,15 @@ type Cageable interface {
 	CageTrust(f CageFacts) error
 }
 
+// SealedCageable is a harness that can run in a sealed cage besides Claude
+// Code (ADR-045 amended 2026-12-22): what of its home goes in there, which
+// is its own private directories and none of the owner's settings, MCP
+// servers or extensions, any of which may hold a credential or run on the
+// owner's behalf. Its model it reaches through the gateway's files.
+type SealedCageable interface {
+	SealedMounts(f CageFacts) []mount
+}
+
 // Answering is a codec whose protocol needs a round trip before it can be
 // used, so it must write to its process WHILE decoding. OpenCode's ACP is that
 // shape: initialize is answered with session/new, and the id that comes back is

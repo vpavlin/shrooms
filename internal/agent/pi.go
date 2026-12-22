@@ -88,6 +88,16 @@ func (Pi) CageMounts(f CageFacts) []mount {
 	return ms
 }
 
+// SealedMounts: pi's agent directory, the cage's own, and this project's
+// sessions; not the owner's settings, MCP servers, extensions or prompts
+// (CageMounts lays those over it read-only for an ordinary cage). Its
+// models.json is the gateway's, laid over by the cage (GatewayFiles).
+func (Pi) SealedMounts(f CageFacts) []mount {
+	dir := piAgentDir()
+	return []mount{{path: f.PrivateHome, at: dir},
+		ownConversations(filepath.Join(dir, "sessions", piSessionsName(f.Dir)))}
+}
+
 // CageProgram: the cage's own pi, by name. The image installs it
 // (workbench.Containerfile: npm install -g @earendil-works/pi-coding-agent),
 // so the name is found on the cage's PATH. The host's absolute path must NOT
@@ -631,7 +641,7 @@ func (Pi) GatewayEnv(bool) map[string]string { return nil }
 // owner keeps it, with the cloud providers' baseUrl the gateway's and their
 // key a dummy. A provider given only these keeps its built-in models; the
 // owner's own (a local server on the mesh) stay as they are.
-func (Pi) GatewayFiles(bool) map[string]string {
+func (Pi) GatewayFiles(sealed bool) map[string]string {
 	path := filepath.Join(piAgentDir(), "models.json")
 	cfg := map[string]any{}
 	if b, err := os.ReadFile(path); err == nil {
@@ -640,6 +650,19 @@ func (Pi) GatewayFiles(bool) map[string]string {
 	providers, _ := cfg["providers"].(map[string]any)
 	if providers == nil {
 		providers = map[string]any{}
+	}
+	if sealed {
+		// Only the cloud providers the gateway serves, each pointed at it:
+		// the owner's other providers can carry a key of their own in this
+		// file, and a sealed cage could read it (code nobody vouches for).
+		kept := map[string]any{}
+		for _, name := range []string{"anthropic", "openai", "openrouter", "venice"} {
+			if p, ok := providers[name].(map[string]any); ok {
+				kept[name] = map[string]any{"api": p["api"], "models": p["models"]}
+			}
+		}
+		providers = kept
+		cfg = map[string]any{}
 	}
 	for _, name := range []string{"anthropic", "openai", "openrouter", "venice"} {
 		p, _ := providers[name].(map[string]any)

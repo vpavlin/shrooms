@@ -378,3 +378,32 @@ exit 0
 		t.Fatalf("%q %v", tok, err)
 	}
 }
+
+// A sealed pi session reaches the provider its model names, and no other.
+func TestASealedPiReachesOnlyItsModelsProvider(t *testing.T) {
+	t.Setenv("VENICE_API_KEY", "sk-venice")
+	t.Setenv("OPENAI_API_KEY", "sk-openai")
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "{}") }))
+	defer up.Close()
+	m := newTestManager(t, t.TempDir())
+	m.upstreamBase = func(string) string { return up.URL }
+	s := &Session{cage: &Cage{Sealed: true}, harness: Pi{}, modelSet: "venice/deepseek-v4-1-flash-1214"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/llm/{upstream}/{path...}", m.gateway(s))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for path, want := range map[string]int{
+		"/llm/venice/chat/completions":    http.StatusOK,
+		"/llm/openai/v1/chat/completions": http.StatusForbidden,
+		"/llm/anthropic/v1/messages":      http.StatusForbidden,
+	} {
+		resp, err := http.Post(srv.URL+path, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%s: %d, want %d", path, resp.StatusCode, want)
+		}
+	}
+}
