@@ -146,9 +146,11 @@ sealed cage is an ordinary cage, and also:
   cannot be your home, anything above it, or a directory holding `.ssh`,
   `.gnupg`, `.aws`, `.config/gh` or `.claude`.
 - **its own login**: Claude Code runs on the machine's *sealed token*, not
-  on your `~/.claude`. The cage has none of your settings, none of your
-  other conversations, none of the keys in the agent's environment. Claude
-  Code only; GitHub, nix and the shared folder are not offered.
+  on your `~/.claude`; pi and OpenCode reach their model through the
+  agent's gateway, and only that model's provider. The cage has none of
+  your settings, none of your other conversations, none of the keys in the
+  agent's environment. Any harness; GitHub, nix and the shared folder are
+  not offered.
 - **asks nothing**: it can finish the tasks it is given, and cannot ask
   another agent for anything or send it a file.
 - **no user namespaces**: a seccomp profile (podman's default, with
