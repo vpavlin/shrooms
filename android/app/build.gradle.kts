@@ -26,11 +26,6 @@ android {
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (project.findProperty("versionName") as String?) ?: "0.1-prototype"
 
-        // Phones, and the x86_64 emulator: our own library build has both
-        // (ADR-088). Not armeabi-v7a or x86, for which there is no
-        // liblogosdelivery: an APK with them would install and then not start.
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
-
         // What only the Shrooms app has: the clipboard's share target and
         // its Copy receiver (ADR-083). Off in Shrooms Agents below.
         manifestPlaceholders["shroomsOnly"] = "true"
@@ -58,12 +53,29 @@ android {
         }
     }
 
+    // Phones, and the x86_64 emulator: our own library build has both
+    // (ADR-088). Not armeabi-v7a or x86, for which there is no
+    // liblogosdelivery: an APK with them would install and then not start.
+    //
+    // What is published is arm64 only: with the emulator's copies the APK was
+    // 174 MB, and the public repository is on GitHub, which refuses a file
+    // over 100. -Pemulator=true puts them back, to try a release build there.
+    // Per build type, not in defaultConfig, because the two sets are added up.
+    val emulator = project.findProperty("emulator") == "true"
+    val published = listOf("arm64-v8a") + if (emulator) listOf("x86_64") else emptyList()
+
     buildTypes {
-        debug { isMinifyEnabled = false }
+        debug {
+            isMinifyEnabled = false
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        }
         // Deliberately unsigned. The release key lives on the F-Droid host and
         // does not leave it; scripts/publish-fdroid.sh signs there. A
         // debug-signed APK would also be skipped by `fdroid update`.
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = false
+            ndk { abiFilters += published }
+        }
         // Shrooms Agents: a separate app built from the same code — its own
         // package, name, icon (src/agents/res) and key — that opens into the
         // Agents screens and never touches the VPN, which stays with the

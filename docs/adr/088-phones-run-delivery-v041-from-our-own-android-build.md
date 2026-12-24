@@ -139,3 +139,10 @@ reserves half the connections for relay even with relay off, wants 8 there,
 and at 12 crashes with SIGSEGV in `setShardGetter` instead of refusing the
 config. With 16, the same laptop check connected and completed a publish
 and receive round trip in 151 ms.
+
+**Amended 2026-12-24: what is published is arm64 only.** The x86_64 libraries
+serve the emulator and nobody's phone, and with them the APK was 174 MB. The
+public repository is on GitHub, which refuses a file over 100 MB. Release and
+agents builds now carry arm64-v8a alone; debug builds keep both, and
+`EMULATOR=1` adds x86_64 to a release or agents build to try it in the
+emulator. That one is never published.
