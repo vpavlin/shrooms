@@ -51,6 +51,10 @@ else
     OUTPUT=android/shrooms.apk
 fi
 
+# EMULATOR=1 adds the x86_64 libraries to a release or agents build, which is
+# arm64 only otherwise. To try one in the emulator; never published.
+[ "${EMULATOR:-0}" = "1" ] && ARGS="$ARGS -Pemulator=true"
+
 echo "==> building the APK ($TASK)"
 docker run --rm \
     -v "$PWD:/src" -v "$SDK:/sdk" \
