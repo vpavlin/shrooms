@@ -67,8 +67,15 @@ docker run --rm \
         # Gradle is fetched by the wrapper if present, else installed here.
         if [ ! -x ./gradlew ]; then
             apt-get update -qq && apt-get install -y -qq wget unzip >/dev/null 2>&1
-            wget -q https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -O /tmp/g.zip
-            unzip -q /tmp/g.zip -d /opt && ln -sf /opt/gradle-8.11.1/bin/gradle /usr/local/bin/gradle
+            # Kept beside the caches: fetched for every build, a slow day at
+            # gradle.org was a quarter of an hour each. The sum is the published one.
+            ZIP=/gradle/gradle-8.11.1-bin.zip
+            SUM="f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $ZIP"
+            if ! echo "$SUM" | sha256sum -c --status 2>/dev/null; then
+                wget -q https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -O "$ZIP"
+                echo "$SUM" | sha256sum -c --quiet
+            fi
+            unzip -q "$ZIP" -d /opt && ln -sf /opt/gradle-8.11.1/bin/gradle /usr/local/bin/gradle
             GRADLE=gradle
         else
             GRADLE=./gradlew
