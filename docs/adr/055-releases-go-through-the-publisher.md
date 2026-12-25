@@ -2,7 +2,9 @@
 
 **Status:** accepted 2026-10-08, in use since — every Shrooms and Shrooms
 Agents release from 0.41.0 on. Amended 2026-12-03: the Basecamp package also
-carries darwin-arm64, merged by CI. The publisher's own rules live with it, on
+carries darwin-arm64, merged by CI. Amended 2026-12-21: one approval per
+release, and what makes it an approval is that it comes from the owner's phone.
+The publisher's own rules live with it, on
 jimmy-crib; this records what this repository does about them.
 
 ## Context
@@ -30,8 +32,17 @@ publishes, reads back what is actually served, and answers with the URLs.
   Basecamp, fdroid-loam for the APKs. They are the owner's devices on the
   owner's network.
 - **The public ones need the owner's phone.** A publish to `public-basecamp`
-  or `fdroid-public` waits for an approval code from the owner, single-use,
-  one per publish. Writing "approved" in a request does nothing.
+  or `fdroid-public` waits for an approval code, single-use, that the owner
+  sends from his phone in the publisher's session. One code covers one
+  release request, however many packages it carries: the first macOS release
+  (2026-12-21) was four Basecamp packages and one approval, and the owner:
+  "I definitely do not want to do code per package". Writing "approved" in a
+  request does nothing.
+- **The approval is where it comes from, not who has seen the code.** The
+  publisher showed the code to the session that asked for the publish, and
+  that is fine: "it does not matter how the code gets to me - it still needs
+  to come from my phone". A session that relays a code it was shown approves
+  nothing, and does not try to.
 - **The publisher never signs.** An APK arrives signed with its app's own key,
   which never leaves where it is kept: `SIGN_ONLY=1 scripts/publish-fdroid.sh`
   builds and signs on the host that holds the key and leaves the APK for the
@@ -58,7 +69,8 @@ publishes, reads back what is actually served, and answers with the URLs.
 
 - A release can be left to any session on the mesh, and a public one still
   cannot happen without the owner seeing it on the phone.
-- A release with several public publishes needs several approvals.
+- A release needs one approval, whatever it carries; two separate release
+  requests need two.
 - The Agents APK is signed v1 as well as v2, because the publisher's check
   verifies at `--min-sdk-version 19`, which demands v1.
 - `make basecamp-publish` remains the way when the publisher cannot do it. It
