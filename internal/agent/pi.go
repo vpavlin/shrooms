@@ -347,6 +347,14 @@ func piText(text string) json.RawMessage {
 		"content": []any{map[string]any{"type": "text", "text": text}}}})
 }
 
+// piNote is piText about how a turn went, which pi may say after its end. It
+// is no sign of a turn running: Jimmy's session read as working for good after
+// "gave up retrying" (2026-12-26).
+func piNote(text string) json.RawMessage {
+	return out(map[string]any{"type": "assistant", "note": true, "message": map[string]any{"role": "assistant",
+		"content": []any{map[string]any{"type": "text", "text": text}}}})
+}
+
 func (c *piCodec) Decode(line json.RawMessage) []json.RawMessage {
 	var e struct {
 		Type    string          `json:"type"`
@@ -523,11 +531,11 @@ func (c *piCodec) Decode(line json.RawMessage) []json.RawMessage {
 		return []json.RawMessage{out(r)}
 	case "auto_retry_end":
 		if e.FinalError != "" {
-			return []json.RawMessage{piText("gave up retrying: " + e.FinalError)}
+			return []json.RawMessage{piNote("gave up retrying: " + e.FinalError)}
 		}
 	case "compaction_end":
 		if e.ErrorMessage != "" {
-			return []json.RawMessage{piText("compaction failed: " + e.ErrorMessage)}
+			return []json.RawMessage{piNote("compaction failed: " + e.ErrorMessage)}
 		}
 	}
 	return nil

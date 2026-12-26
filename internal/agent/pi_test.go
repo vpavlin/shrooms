@@ -163,6 +163,17 @@ func TestAPiErrorIsShown(t *testing.T) {
 	waitFor(t, s, 0, func(e Event) bool { return assistantText(e) == "error: connection refused" })
 }
 
+// pi says it gave up retrying after the turn has ended: the session shows it
+// and stays idle.
+func TestAPiThatGaveUpRetryingIsIdle(t *testing.T) {
+	_, s := newPiSession(t)
+	s.Send("give up", "")
+	waitFor(t, s, 0, func(e Event) bool { return assistantText(e) == "gave up retrying: 502 not answering" })
+	if in := s.Info(); in.State != Idle {
+		t.Errorf("state %q after the turn ended", in.State)
+	}
+}
+
 // A turn that runs out of output while still thinking, with no answer, says
 // so and ends as failed, rather than as a success with nothing to show.
 func TestAPiTurnOutOfOutputSaysSo(t *testing.T) {

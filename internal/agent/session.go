@@ -1332,6 +1332,7 @@ func (s *Session) read(p *proc) {
 			Subtype   string `json:"subtype"`
 			SessionID string `json:"session_id"`
 			RequestID string `json:"request_id"`
+			Note      bool   `json:"note"` // said about a turn, not by one: piNote
 			Request   struct {
 				Subtype string `json:"subtype"`
 			} `json:"request"`
@@ -1387,7 +1388,7 @@ func (s *Session) read(p *proc) {
 			}
 		case head.Type == "result":
 			s.state = Idle
-		case s.state == Idle && (head.Type == "assistant" || head.Type == "user" ||
+		case s.state == Idle && !head.Note && (head.Type == "assistant" || head.Type == "user" ||
 			(head.Type == "system" && head.Subtype == "task_notification")):
 			// A turn nobody sent: Claude Code resumes by itself when
 			// background work it started finishes. Working, not idle, or the

@@ -129,13 +129,16 @@ func fakePi() {
 			case text == "ramble":
 				emit(map[string]any{"type": "message_end", "message": assistant([]any{
 					map[string]any{"type": "thinking", "thinking": "Hmm. Hmm. Hmm."}}, "length", nil)})
-			case text == "fail":
+			case text == "fail", text == "give up":
 				emit(map[string]any{"type": "message_end", "message": assistant([]any{}, "error",
 					map[string]any{"errorMessage": "connection refused"})})
 			default:
 				say("echo: " + text)
 			}
 			emit(map[string]any{"type": "agent_end", "messages": []any{}})
+			if text == "give up" {
+				emit(map[string]any{"type": "auto_retry_end", "success": false, "attempt": 3, "finalError": "502 not answering"})
+			}
 			if text == "wake" {
 				// Turns of its extensions' own: a heartbeat's directives, and
 				// what a chat bridge passed on as the user's.
