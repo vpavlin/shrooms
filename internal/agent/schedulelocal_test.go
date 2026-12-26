@@ -126,6 +126,16 @@ func TestASessionsOwnRoutineWaitsForTheOwnerToRunItsChecks(t *testing.T) {
 	}
 }
 
+// isResultNo is the end of the nth turn.
+func isResultNo(n int) func(Event) bool {
+	return func(e Event) bool {
+		if isResult(e) {
+			n--
+		}
+		return n == 0
+	}
+}
+
 // "Run now" wakes the session whatever its checks print, and is kept as a
 // run; a cage cannot ask for it.
 func TestRunNowWakesItWhateverItsChecksPrint(t *testing.T) {
@@ -143,6 +153,8 @@ func TestRunNowWakesItWhateverItsChecksPrint(t *testing.T) {
 		if err != nil || !rec.Woke {
 			t.Fatalf("run %d: %+v %v", i, rec, err)
 		}
+		// The next one is not to find it still answering this one: it would be queued.
+		waitFor(t, s, 0, isResultNo(i+1))
 	}
 	if got := messages(s); len(got) != 2 || !strings.Contains(got[1], "the same every time") {
 		t.Errorf("both runs woke it, with what the check printed: %q", got)
