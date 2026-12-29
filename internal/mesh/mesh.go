@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1253,6 +1254,27 @@ func (m *Mesh) loadRevocations() {
 	if kept > 0 {
 		m.log.Info("restored revocations", "count", kept)
 	}
+	for _, f := range m.st.ForgottenRevocations(m.networkID) {
+		pub, err := hex.DecodeString(f.DevicePub)
+		if err != nil || len(pub) != 32 {
+			continue
+		}
+		m.revoked.Restore(cred.Tombstone{DevicePub: pub, Serial: f.Serial, Forgotten: time.Unix(f.Forgotten, 0)})
+	}
+}
+
+// saveTombstones writes down which devices were revoked once (cred.Tombstone).
+func (m *Mesh) saveTombstones() {
+	ts := m.revoked.Tombstones()
+	out := make([]state.ForgottenRevocation, 0, len(ts))
+	for _, t := range ts {
+		out = append(out, state.ForgottenRevocation{
+			DevicePub: hex.EncodeToString(t.DevicePub), Serial: t.Serial, Forgotten: t.Forgotten.Unix()})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].DevicePub < out[j].DevicePub })
+	if err := m.st.SetForgottenRevocations(m.networkID, out); err != nil {
+		m.log.Error("could not persist which devices were revoked once; after a restart they can be listed as lapsed", "err", err)
+	}
 }
 
 // saveRevocations writes the list back, so a restart does not re-admit a device
@@ -1893,6 +1915,9 @@ func (m *Mesh) pruneForgotten(now time.Time) {
 	// and not on disk would grow back at the next restart.
 	if n := m.revoked.Prune(now); n > 0 {
 		m.log.Info("forgot revocations whose credentials expired anyway", "count", n)
+		// Tombstones first: a crash between the two writes leaves a device
+		// both revoked and remembered, not neither.
+		m.saveTombstones()
 		m.saveRevocations()
 	}
 	m.pruneLapsed(now)

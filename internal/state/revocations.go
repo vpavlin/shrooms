@@ -104,3 +104,48 @@ func (s *State) SetRevocations(networkID string, raws [][]byte) error {
 	}
 	return nil
 }
+
+// ForgottenRevocation is a device that was revoked once, kept after the signed
+// revocation itself was dropped (cred.Tombstone).
+type ForgottenRevocation struct {
+	DevicePub string `json:"device_pub"` // hex
+	Serial    uint64 `json:"serial"`
+	Forgotten int64  `json:"forgotten"` // unix seconds
+}
+
+type forgottenFile struct {
+	Forgotten []ForgottenRevocation `json:"forgotten"`
+}
+
+func (s *State) forgottenPath(networkID string) string {
+	return s.meshFile("revoked-once-", networkID)
+}
+
+// ForgottenRevocations returns one mesh's stored tombstones. A missing or
+// unreadable file is none, as with Revocations.
+func (s *State) ForgottenRevocations(networkID string) []ForgottenRevocation {
+	raw, err := os.ReadFile(s.forgottenPath(networkID))
+	if err != nil {
+		return nil
+	}
+	var f forgottenFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return nil
+	}
+	return f.Forgotten
+}
+
+// SetForgottenRevocations replaces one mesh's stored tombstones.
+//
+// A file of its own, not a field beside the revocations: SetRevocations
+// rewrites that file whole from the signed entries alone.
+func (s *State) SetForgottenRevocations(networkID string, list []ForgottenRevocation) error {
+	body, err := json.MarshalIndent(forgottenFile{Forgotten: list}, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal forgotten revocations: %w", err)
+	}
+	if err := writeFileAtomic(s.forgottenPath(networkID), append(body, '\n'), 0o600); err != nil {
+		return fmt.Errorf("write forgotten revocations: %w", err)
+	}
+	return nil
+}

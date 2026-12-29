@@ -3,7 +3,9 @@ package mesh
 import (
 	"bytes"
 	"encoding/hex"
+	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/vpavlin/shrooms/internal/control"
@@ -16,13 +18,13 @@ import (
 // They are refused before the roster, and the roster was all a renewal sweep
 // could see, so a device that came back after its expiry could never be
 // renewed: the admin's own node renewed itself and reported nobody else. They
-// are kept here instead, off the data plane, so `shrooms admin renew --lapsed`
-// and status can name them.
+// are kept here instead, off the data plane, so status can name them and
+// `shrooms admin renew --lapsed NAME` can renew one.
 //
-// Not renewed by an ordinary sweep. A revocation is forgotten once the
-// credentials it withdrew have expired (cred.List.Prune), and from then on a
-// revoked device that keeps announcing looks exactly like a lapsed one.
-// Renewing it has to be something the admin asked for by name.
+// Not renewed by an ordinary sweep: a lapsed device may be one that was lost
+// and left to expire, so bringing it back is a decision about that device,
+// made by naming it. A device that was ever revoked is not listed at all
+// (cred.Tombstone).
 
 // maxLapsed bounds the list. Only admin-signed credentials get in, so this is
 // a limit on a mesh's own devices, not on strangers.
@@ -45,7 +47,10 @@ func (m *Mesh) noteLapsed(a *control.Announce, c *cred.Credential, now time.Time
 	if !bytes.Equal(c.DevicePub, a.DevicePub) || !bytes.Equal(c.WGPub, a.WGPub) {
 		return
 	}
-	if m.revoked.Revoked(c) {
+	// Revoked now, or once: a revocation is forgotten when the credentials it
+	// withdrew have expired, which is exactly when its device would turn up
+	// here. The tombstone it leaves keeps the device off this list for good.
+	if m.revoked.WasRevoked(c) {
 		return
 	}
 	// Our own announce comes back from the bus; Members lists this device
@@ -129,4 +134,60 @@ func (m *Mesh) lapsedMembers(inRoster map[string]bool) []Member {
 		return bytes.Compare(out[i].DevicePub, out[j].DevicePub) < 0
 	})
 	return out
+}
+
+// minLapsedKeyPrefix is the shortest start of a device key that names a
+// lapsed device, in hex digits.
+const minLapsedKeyPrefix = 8
+
+// PickLapsed resolves what an admin wrote after --lapsed to lapsed members,
+// returned as a set of device keys in hex. Each entry is a device's name or
+// the start of its device key in hex, and must match exactly one lapsed
+// member: renewing a lapsed device is a decision about that device.
+func PickLapsed(members []Member, wants []string) (map[string]bool, error) {
+	picked := map[string]bool{}
+	for _, want := range wants {
+		var hit []string
+		for _, mem := range members {
+			if !mem.Lapsed {
+				continue
+			}
+			id := hex.EncodeToString(mem.DevicePub)
+			if mem.Name == want || (len(want) >= minLapsedKeyPrefix && strings.HasPrefix(id, strings.ToLower(want))) {
+				hit = append(hit, id)
+			}
+		}
+		switch len(hit) {
+		case 0:
+			return nil, fmt.Errorf("no lapsed device is called %q", want)
+		case 1:
+			picked[hit[0]] = true
+		default:
+			for i := range hit {
+				hit[i] = hit[i][:16]
+			}
+			return nil, fmt.Errorf("%d lapsed devices are called %q: name one by its device key (%s)",
+				len(hit), want, strings.Join(hit, ", "))
+		}
+	}
+	return picked, nil
+}
+
+// LapsedRef is what to write after --lapsed for a member: its name when that
+// can be typed as it stands, or else the start of its device key.
+func LapsedRef(mem Member) string {
+	plain := mem.Name != ""
+	for _, r := range mem.Name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
+			plain = false
+		}
+	}
+	if plain && !strings.HasPrefix(mem.Name, "-") {
+		return mem.Name
+	}
+	id := hex.EncodeToString(mem.DevicePub)
+	if len(id) > 16 {
+		id = id[:16]
+	}
+	return id
 }

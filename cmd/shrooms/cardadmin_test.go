@@ -64,9 +64,15 @@ func TestTheGroupRenewsAndRevokesOnlyWithACard(t *testing.T) {
 		t.Fatalf("a lapsed device was drafted without being asked for: %s", w.Body)
 	}
 	w = httptest.NewRecorder()
-	mux.ServeHTTP(w, identified("POST", "/renew/draft", strings.NewReader(`{"lapsed":true}`)))
+	mux.ServeHTTP(w, identified("POST", "/renew/draft", strings.NewReader(`{"lapsed":["back"]}`)))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"name":"back"`) {
 		t.Fatalf("renew drafts with lapsed: %d %s", w.Code, w.Body)
+	}
+	// A name that is no lapsed device drafts nothing at all.
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, identified("POST", "/renew/draft", strings.NewReader(`{"lapsed":["due"]}`)))
+	if w.Code != 400 {
+		t.Fatalf("renew drafts naming a device that is not lapsed: %d %s", w.Code, w.Body)
 	}
 
 	// The readAdminBody gate, as /grant uses it.

@@ -36,6 +36,24 @@ type List struct {
 	// by device key, keeping the highest serial seen. A revocation withdraws
 	// its serial and everything below, so the highest is all that matters.
 	seen map[string]*entry
+	// gone remembers the devices whose revocation Prune dropped (Tombstone).
+	gone map[string]Tombstone
+}
+
+// Tombstone is what is kept of a revocation after it is forgotten: the device,
+// the serial it reached, and when it was dropped.
+//
+// A forgotten revocation withdraws nothing any more, since every credential it
+// covered has expired. But a device that keeps announcing one of them then
+// looks like any other device that let its credential run out, and would be
+// offered to the admin for renewal. This tells the two apart (WasRevoked).
+//
+// Not signed, and kept by each node for itself: all it can do is keep a device
+// off the list of those offered for renewal.
+type Tombstone struct {
+	DevicePub []byte
+	Serial    uint64
+	Forgotten time.Time
 }
 
 type entry struct {
@@ -148,11 +166,67 @@ func (l *List) Prune(now time.Time) int {
 			continue
 		}
 		if now.After(e.until) {
+			if pub, err := hex.DecodeString(k); err == nil {
+				l.buryLocked(Tombstone{DevicePub: pub, Serial: e.serial, Forgotten: now})
+			}
 			delete(l.seen, k)
 			n++
 		}
 	}
 	return n
+}
+
+// buryLocked keeps a tombstone, the highest serial per device. Caller holds
+// l.mu.
+func (l *List) buryLocked(t Tombstone) {
+	k := hex.EncodeToString(t.DevicePub)
+	if prev, ok := l.gone[k]; ok && prev.Serial >= t.Serial {
+		return
+	}
+	if l.gone == nil {
+		l.gone = make(map[string]Tombstone)
+	}
+	l.gone[k] = t
+}
+
+// Restore puts back a tombstone read from disk.
+func (l *List) Restore(t Tombstone) {
+	if l == nil || len(t.DevicePub) == 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buryLocked(t)
+}
+
+// Tombstones returns every tombstone, to be stored.
+func (l *List) Tombstones() []Tombstone {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	out := make([]Tombstone, 0, len(l.gone))
+	for _, t := range l.gone {
+		out = append(out, t)
+	}
+	return out
+}
+
+// WasRevoked reports whether a credential is withdrawn now or was withdrawn by
+// a revocation since forgotten. Admission asks Revoked; this is for deciding
+// whether an expired credential's device may be offered for renewal.
+func (l *List) WasRevoked(c *Credential) bool {
+	if l == nil || c == nil {
+		return false
+	}
+	if l.Revoked(c) {
+		return true
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	t, ok := l.gone[hex.EncodeToString(c.DevicePub)]
+	return ok && t.Serial >= c.Serial
 }
 
 // Len reports how many devices are currently withdrawn.

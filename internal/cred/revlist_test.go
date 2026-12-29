@@ -342,3 +342,46 @@ func TestANewRevocationIsVersionTwo(t *testing.T) {
 		t.Errorf("NotAfter came back as %v, want %v", back.Forgettable(), until)
 	}
 }
+
+// A forgotten revocation leaves a tombstone: nothing is withdrawn any more,
+// but the device is still known to have been revoked, up to that serial.
+func TestAForgottenRevocationLeavesATombstone(t *testing.T) {
+	admin, _ := NewAdmin()
+	dev := make([]byte, 32)
+	dev[0] = 7
+	now := time.Now()
+	r, err := admin.Revoke(dev, 5, now.Add(time.Hour), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := r.MarshalBinary()
+	l := NewList()
+	l.Add(r, raw)
+	old, reissued := &Credential{DevicePub: dev, Serial: 5}, &Credential{DevicePub: dev, Serial: 6}
+
+	if n := l.Prune(now.Add(2 * time.Hour)); n != 1 {
+		t.Fatalf("pruned %d, want 1", n)
+	}
+	if l.Revoked(old) {
+		t.Error("a forgotten revocation still withdraws")
+	}
+	if !l.WasRevoked(old) {
+		t.Error("a forgotten revocation left no trace of its device")
+	}
+	if l.WasRevoked(reissued) {
+		t.Error("a credential issued past the revoked serial counts as revoked")
+	}
+
+	back := NewList()
+	for _, ts := range l.Tombstones() {
+		back.Restore(ts)
+	}
+	if !back.WasRevoked(old) || back.WasRevoked(reissued) {
+		t.Error("a restored tombstone does not say what the original did")
+	}
+	var none *List
+	if none.WasRevoked(old) || none.Tombstones() != nil {
+		t.Error("a nil list remembers a revocation")
+	}
+	none.Restore(Tombstone{DevicePub: dev})
+}

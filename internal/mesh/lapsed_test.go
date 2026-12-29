@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"encoding/hex"
 	"errors"
 	"testing"
 	"time"
@@ -56,7 +57,7 @@ func TestADeviceBackAfterItsExpiryCanStillBeRenewed(t *testing.T) {
 		t.Errorf("lapsed member = %+v, want the credential's name and its past expiry", got[0])
 	}
 	due := DueAmong("home", m.Members(), now)
-	if len(due) != 1 || !due[0].Expired || due[0].Fix != "shrooms admin renew --mesh home --lapsed" {
+	if len(due) != 1 || !due[0].Expired || due[0].Fix != "shrooms admin renew --mesh home --lapsed peer" {
 		t.Errorf("due = %+v, want it expired with the command that renews a lapsed device", due)
 	}
 }
@@ -154,5 +155,69 @@ func TestTheLapsedListIsBounded(t *testing.T) {
 		if string(mem.DevicePub) == string(first.DevicePub) {
 			t.Error("the device heard longest ago was kept over newer ones")
 		}
+	}
+}
+
+// A revocation is forgotten once the credentials it withdrew have expired,
+// which is when its device would start to look lapsed. It must not be offered
+// for renewal then either, nor after a restart.
+func TestADeviceRevokedOnceIsNeverLapsed(t *testing.T) {
+	m, admin, _, peer, raw, now := lapsedFixture(t)
+	m.revoked = cred.NewList()
+
+	r, err := admin.Revoke(peer.DevicePub, 5, now.Add(time.Hour), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := r.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.revoked.Add(r, wire)
+	later := now.Add(2 * time.Hour)
+	m.pruneForgotten(later)
+	if m.revoked.Len() != 0 {
+		t.Fatal("the revocation was not forgotten")
+	}
+
+	m.checkMembership(announceFor(t, peer, raw), later)
+	if got := lapsedAmong(m.Members()); len(got) != 0 {
+		t.Fatalf("a device revoked once is offered for renewal: %+v", got)
+	}
+
+	// As a restart finds it.
+	m.revoked = cred.NewList()
+	m.loadRevocations()
+	m.checkMembership(announceFor(t, peer, raw), later)
+	if got := lapsedAmong(m.Members()); len(got) != 0 {
+		t.Errorf("offered for renewal after a restart: %+v", got)
+	}
+}
+
+func TestALapsedDeviceIsPickedByNameOrKey(t *testing.T) {
+	key := func(b byte) []byte { return append([]byte{b, 0xab, 0xcd, 0xef}, make([]byte, 28)...) }
+	members := []Member{
+		{Name: "laptop", DevicePub: key(1)},
+		{Name: "phone", DevicePub: key(2), Lapsed: true},
+		{Name: "tablet", DevicePub: key(3), Lapsed: true},
+		{Name: "tablet", DevicePub: key(4), Lapsed: true},
+	}
+	got, err := PickLapsed(members, []string{"phone", "04ABCDEF"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !got[hex.EncodeToString(key(2))] || !got[hex.EncodeToString(key(4))] {
+		t.Errorf("picked %v, want the phone and the second tablet", got)
+	}
+	for _, want := range []string{"laptop", "nobody", "tablet", "02ab"} {
+		if _, err := PickLapsed(members, []string{want}); err == nil {
+			t.Errorf("--lapsed %s picked a device: not lapsed, unknown, ambiguous or too short a key", want)
+		}
+	}
+	if got, err := PickLapsed(members, nil); err != nil || len(got) != 0 {
+		t.Errorf("naming nobody picked %v, %v", got, err)
+	}
+	if ref := LapsedRef(Member{Name: "my phone", DevicePub: key(2)}); ref != "02abcdef00000000" {
+		t.Errorf("a name with a space is referred to as %q, want the device key", ref)
 	}
 }

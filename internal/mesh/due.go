@@ -45,8 +45,8 @@ func DueAmong(label string, members []Member, now time.Time) []Due {
 		}
 		fix := "shrooms admin renew --mesh " + label
 		if m.Lapsed {
-			// The plain sweep leaves a lapsed device alone (lapsed.go).
-			fix += " --lapsed"
+			// A lapsed device is renewed only by name (lapsed.go).
+			fix += " --lapsed " + LapsedRef(m)
 		}
 		out = append(out, Due{
 			Mesh:     label,

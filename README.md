@@ -1093,10 +1093,11 @@ plane. `--dry-run` lists who it would renew without signing anything.
 
 A device that comes back after its credential expired is refused by every
 peer, so it is not on the mesh for the sweep to find. The node still hears it
-announce, and lists it as lapsed: `shrooms admin renew --lapsed` renews it as
-well, while it is online. The plain sweep leaves it alone, because a revoked
-device looks the same once its revocation has been forgotten. Check the list
-before adding the flag.
+announce, and lists it as lapsed. The sweep leaves it alone and prints the
+command for it: `shrooms admin renew --lapsed NAME` renews that one device as
+well, while it is online. `NAME` is its name or the start of its device key,
+and several are separated by commas. A device that was ever revoked is never
+listed, however long ago that was.
 
 **You do not have to visit a device to know it is due.** Every node knows every
 member's expiry — it checks it on each announce — so `shrooms status` on any one

@@ -115,8 +115,10 @@ func cardAdminHandlers(mux *http.ServeMux, pick func(string) adminTarget) {
 			Mesh    string `json:"mesh"`
 			WithinS int64  `json:"within_s"`
 			All     bool   `json:"all"`
-			Lapsed  bool   `json:"lapsed"`
-			LifeS   int64  `json:"life_s"`
+			// Lapsed names the lapsed devices to draft as well, each by name
+			// or by the start of its device key (mesh.PickLapsed).
+			Lapsed []string `json:"lapsed"`
+			LifeS  int64    `json:"life_s"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil && err != io.EOF {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -153,9 +155,15 @@ func cardAdminHandlers(mux *http.ServeMux, pick func(string) adminTarget) {
 		}
 		now := time.Now()
 		out := []draft{}
-		for _, mem := range m.Members() {
-			// A lapsed device is drafted only on request (mesh/lapsed.go).
-			if mem.Lapsed && !in.Lapsed {
+		members := m.Members()
+		picked, err := mesh.PickLapsed(members, in.Lapsed)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		for _, mem := range members {
+			// A lapsed device is drafted only when named (mesh/lapsed.go).
+			if mem.Lapsed && !picked[hex.EncodeToString(mem.DevicePub)] {
 				continue
 			}
 			if !in.All && !mem.NotAfter.IsZero() && mem.NotAfter.Sub(now) > within {
