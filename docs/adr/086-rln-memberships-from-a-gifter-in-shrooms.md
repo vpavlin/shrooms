@@ -137,9 +137,23 @@ jimmy-crib/vpavlin runs:
   shares through host networking. A logosctl call costs about 0.25 s, a proof
   about 0.45 s; a TCP listener in the session would remove the process start
   if that ever matters.
-- **Replies to the library come from one OS thread.** Sent from goroutines,
-  the daemon died with SIGSEGV in the library's `rawAlloc` within a second of
-  its first reply, every start; from one locked thread it has not.
+- **Replies to the library come from one OS thread, and the library is
+  patched.** Sent from goroutines, the daemon died with SIGSEGV in the library's
+  `rawAlloc` within a second of its first reply; from one locked thread it
+  still did, rarely (scribe, 2026-12-03). The cause is upstream:
+  `logosdelivery_rln_response` copied the reply with `allocShared0`, which
+  under `--mm:orc` is the calling thread's allocator, never set up on a thread
+  Nim did not create. A plain C program replying from a new pthread crashed 10
+  times in 10. deps-v5 carries a patch copying it with `malloc`/`free`
+  (`docker/patches/0002-…`); upstream logos-delivery#4903, with a regression
+  test that segfaults without it.
+- **RLN fails closed, and recovers by itself.** A device without a proof does
+  not publish without one: once proofs are enforced, such a message is dropped
+  anyway (the owner, 2026-12-03). Instead the helper heals the session: when a
+  call finds no session or no `rln_module` (a reboot loses the modules), it runs
+  `-up-script` (load, unlock, start) at most every 30 seconds and retries. And
+  `shrooms status` shows the RLN line (state, leaf, rate, quota left, last
+  proof), with a `!!` line when a failure is newer than the last proof.
 - **logosctl coerces arguments**: a numeric one becomes an integer, which
   `rln_module` rejects with `success:false` and no error. Every argument goes
   as `str:…`.

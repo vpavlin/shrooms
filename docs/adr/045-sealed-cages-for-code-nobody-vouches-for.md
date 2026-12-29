@@ -27,13 +27,19 @@ on 2026-10-09, an ordinary cage still:
 - **The internet and nothing local.** An nftables rule in the cage's network
   namespace, set from outside on every start as for the agent port: private,
   mesh (IPv6 and its IPv4), link-local, multicast and loopback-range
-  addresses refused; DNS, the cage's own loopback (an app it runs to test)
-  and the ICMPv6 IPv6 needs let through.
+  addresses refused; the cage's own loopback (an app it runs to test) and the
+  ICMPv6 IPv6 needs let through. DNS was let through to any address at first,
+  which reached the LAN's router on port 53; since 2026-10-13 a sealed cage
+  asks public resolvers (1.1.1.1, 9.9.9.9) and has no local exception at all
+  (`sealedResolvers`, `cageRules`). Everything public stays reachable, on any
+  port: "sealed" keeps a cage off this machine, the LAN and the mesh, not off
+  the internet.
 - **A credential of its own.** Claude Code on the machine's sealed token
   (`claude setup-token`, revocable from the owner's account), with its
   settings and transcripts in a directory of its own. None of `~/.claude`,
   none of the agent's environment. Claude Code only: pi would need the
-  owner's model keys. GitHub and nix are not offered.
+  owner's model keys (any harness since 2026-12-22, amended below). GitHub
+  and nix are not offered.
 - **No user namespaces.** Asked to look for ways out of its own sealed cage,
   the reviewer found the boundary held — root inside is an unprivileged user
   outside, no dangerous capabilities, no runtime sockets, no cgroup v1
@@ -114,3 +120,18 @@ on 2026-10-09, an ordinary cage still:
   binary is shown by listing it. It runs only with `SHROOMS_REAL_CAGE=1`
   and an image already on the machine, so CI does not run it. The outbox links
   and the planted hook stay notes: they are the rule above, not code.
+- **Amended 2026-12-22: any harness, any provider.** "Claude Code only"
+  rested on pi needing the owner's model keys in the cage. Since the gateway
+  (ADR-059) no harness holds a key: it is given the gateway's address and a
+  dummy key, and the agent adds the real one outside. A sealed pi was refused
+  when the owner set one up for GitHub triage on scribe; he: "We should allow
+  any harness and any provider for sealed cages. Why would we not allow
+  that?" So pi and OpenCode are sealed too (`canSeal`, `SealedCageable`):
+  their model only through the gateway, which refuses any provider but the
+  session's model's (`sealedProvider`); a private home of their own for the
+  harness (pi's agent directory, OpenCode's config and data) with only that
+  session's conversations, none of the owner's settings, extensions, MCP
+  configs or other providers (`Pi.GatewayFiles` keeps only cloud providers
+  pointed at the gateway). The rest is unchanged: nothing local, asks
+  nothing, the outbox, no user namespaces. First use: a sealed pi on Venice
+  triaging GitHub on scribe.

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- /usr/local and SHROOMS_HOME are substituted when this is installed.
+     make install prints the command. A raw copy leaves both unsubstituted. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>xyz.vpavlin.shrooms-agent</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/zsh</string>
+		<string>-lc</string>
+		<string>exec /usr/local/bin/shrooms-agent</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>StandardOutPath</key>
+	<string>SHROOMS_HOME/Library/Logs/shrooms-agent.log</string>
+	<key>StandardErrorPath</key>
+	<string>SHROOMS_HOME/Library/Logs/shrooms-agent.log</string>
+</dict>
+</plist>

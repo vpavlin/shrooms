@@ -55,6 +55,27 @@ That also makes the feature self-documenting in the useful direction: a service
 appears here **because** somebody bound it to the mesh, which is the act that
 made it mesh-only.
 
+### A common program on the wildcard is named anyway
+
+Amended 2026-12-03. The rule above still holds for a port with no name: a
+socket on `0.0.0.0` or `::` is reachable from the LAN as well as the mesh, and
+announcing `port-4711` would dress a forgotten debug server up as a mesh
+service.
+
+A port that belongs to one program is a different fact. Jellyfin listens on
+`0.0.0.0:8096` because that is how the container was published, and
+`nas.mesh:8096` answers. Hiding it until somebody rebinds the process to the
+overlay address meant the roster showed the agent and the metrics port and
+never the thing a person runs a home server for. Members can already open the
+port. The announcement adds the name.
+
+So a wildcard listener is included when its port is in the well-known table
+and the name is one program, not a generic protocol. `8096` is jellyfin.
+`8080` is not: too many programs listen there, and a guessed name is worse
+than silence. `80`, `443` and `53` stay excluded either way; they are this
+daemon's own plumbing. IPv4 listeners are read from `/proc/net/tcp`, because
+a published container port is not in the v6 table.
+
 ### Discovered, not declared, and that is the risk
 
 `services` entries are written one line at a time by somebody who meant it.
@@ -87,6 +108,6 @@ label a person can read off the number anyway.
   for a stronger reason, since these are found rather than chosen.
 - The roster can show `nas.mesh:22` next to `immich.nas.mesh`, which is the
   whole point: what a device offers, however it offers it.
-- Linux only, since it reads `/proc/net/tcp6` and `/proc/net/udp6`. There is no
-  portable API for the question, and every tool that answers it does the same.
-  A kernel without those tables reports nothing rather than failing.
+- Linux only, since it reads `/proc/net/tcp`, `udp`, `tcp6` and `udp6`. There is
+  no portable API for the question, and every tool that answers it does the
+  same. A kernel without those tables reports nothing rather than failing.

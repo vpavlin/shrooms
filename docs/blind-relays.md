@@ -589,7 +589,46 @@ A device that lists blind relays of its own keeps them, and one that says
 
 What it does not solve is a device on a mesh whose admin has named none.
 
-### Publicly: a well-known topic
+### Publicly: through service discovery — decided 2026-12-03 (ADR-090)
+
+The section after this one proposed a Delivery topic for relay
+advertisements. What was decided instead
+([ADR-090](adr/090-blind-relays-found-through-service-discovery.md)) keeps
+relays off Delivery entirely: a public relay registers itself with Logos
+Messaging's **service discovery** under `/shrooms/blind-relay/1`, and a
+device that can't be dialled looks it up there, checks it with the
+routability challenge, and names it to its own mesh in its encrypted
+announcements.
+
+The relay still has no libp2p and no Delivery node. Advertising is a second
+container beside it, `shrooms-relay-advertise`
+([deploy/relay-advertise](../deploy/relay-advertise/README.md)): a Logos Core
+session with `libp2p_module`, which probes the relay from outside the way a
+device would, advertises it only while that works, and serves its own numbers
+on `/status`. Only open relays advertise; a device that found a token relay
+would have no token.
+
+On a device, lookups are off until it is given a Logos Core session to run
+them in: `relay_discovery_logosctl` (the logosctl binary) and
+`relay_discovery_module` (the `libp2p_module` .lgx, the same pinned build the
+advertiser uses). The daemon starts that session for itself. A device without
+one, such as a phone or a daemon in a container, still uses the relays its
+peers found. `relay_discover`, for the whole node or in a `[mesh.NAME]`
+section, says when to use what was found:
+- empty (the default): only when nothing else gives this device a relay;
+- `"only"`: on that mesh, discovered relays and nothing else, for testing
+  discovery where other paths exist;
+- `"off"`: never.
+
+`shrooms status` shows the relay this device is reached through, the relays
+its peers named, and how the lookups are going.
+
+Lookups for a service with few advertisers mostly fail today
+(logos-libp2p-module#136), so devices treat discovery as a background search
+and share what they find with their mesh. More relays, run by more people, is
+both what makes it work and what the measurements in ADR-090 are for.
+
+### Publicly: a well-known topic (superseded by the above)
 
 The broader one, and the one that makes relays a commons rather than a thing you
 must already know about. A well-known public content topic carries relay

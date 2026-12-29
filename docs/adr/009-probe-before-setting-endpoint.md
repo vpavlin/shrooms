@@ -46,3 +46,20 @@ stable identifier that follows the device between networks.
   WireGuard is configured. Mitigated by falling back to the first announced
   candidate, which is the M1 behaviour and works whenever one side is reachable.
 - A separate protocol to version and maintain.
+
+## Amended 2026-12-07: a working path is refreshed on its own
+
+Probing before use stays. What changed is the refresh. Every working path was
+re-probed every `PathRefresh` (5 s, on the 3 s probe tick), and each refresh
+pinged every candidate the peer announced, not only the path in use. On a
+phone with 12 peers across two meshes, at about 6 addresses each, both sides
+doing it: about 36 UDP packets a second. 39 a second was measured on the phone
+(2026-12-07), about half of Shrooms' traffic on it, and the mobile radio never
+rested.
+
+Now a refresh pings only the path in use. Every candidate is still probed when
+a peer has no working path, and once per `SweepEvery` (a minute) while it has
+one, so a better path (a LAN appearing beside a relayed one) is still found.
+`PathRefresh` and `PathFresh` are unchanged: a working path is renewed exactly
+as often as before, which is what kept a relayed node from dropping its relay
+between refreshes.

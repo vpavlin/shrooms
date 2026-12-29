@@ -1,0 +1,8 @@
+# What a session looks after on GitHub, one line each; copy it beside the
+# session's work and edit it. Lines starting with # are skipped.
+#
+#   repo OWNER/REPO        my open PRs there, reviews asked of me, issues assigned to me
+#   pr OWNER/REPO#N        one pull request I follow, whoever opened it
+#   issue OWNER/REPO#N     one issue I follow
+repo vpavlin/shrooms
+pr logos-blockchain/logos-blockchain-rapidsnark#19

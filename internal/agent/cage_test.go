@@ -211,7 +211,7 @@ func TestACagedSessionRunsInItsOwnContainer(t *testing.T) {
 func TestAFirstCageBuildsTheWorkbench(t *testing.T) {
 	podman, log := fakePodman(t, true)
 	m := newTestManager(t, t.TempDir())
-	m.Cages = &Cages{Podman: podman, Image: WorkbenchImage}
+	m.Cages = &Cages{Podman: podman, Image: WorkbenchImage, Nft: "nft"}
 	if _, err := m.CreateCaged("box", t.TempDir(), "claude", &Cage{}); err != nil {
 		t.Fatal(err)
 	}
@@ -236,6 +236,16 @@ func TestAFirstCageBuildsTheWorkbench(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("the workbench is not built from the agent's Containerfile")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// Until the build is over. Returning while it still ran left it writing
+	// into the temporary directories as they were removed, and the test
+	// failed in its cleanup ("directory not empty"), once in CI on 2026-11-11.
+	deadline = time.Now().Add(5 * time.Second)
+	for m.Cages.Status().Building {
+		if time.Now().After(deadline) {
+			t.Fatal("the workbench build never finished")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -378,7 +388,7 @@ func TestASessionMovesIntoACageAndOut(t *testing.T) {
 	podman, log := fakePodman(t, false)
 	state := t.TempDir()
 	m := newTestManager(t, state)
-	m.Cages = &Cages{Podman: podman, Image: WorkbenchImage}
+	m.Cages = &Cages{Podman: podman, Image: WorkbenchImage, Nft: "nft"}
 	if _, err := m.Create("review", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}

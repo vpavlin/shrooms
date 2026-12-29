@@ -183,9 +183,8 @@ func TestASealedCageHasNothingOfTheOwners(t *testing.T) {
 	if !strings.HasPrefix(cageRules(true), "table inet shrooms_cage\ndelete table inet shrooms_cage\n") {
 		t.Error("the rules are added to what a cage already has, start after start")
 	}
-	if _, err := m.CreateCaged("pi-sealed", t.TempDir(), "pi", &Cage{Sealed: true}); err == nil {
-		t.Error("a sealed pi session was made, which would need the owner's model keys")
-	}
+	// Any harness may be sealed since 2026-12-22, through the gateway:
+	// TestAnyHarnessCanBeSealedWithNothingOfTheOwners.
 }
 
 // A sealed cage's socket finishes its own tasks and does nothing else.
@@ -339,5 +338,72 @@ func TestASealedSessionGetsAProjectNotAHome(t *testing.T) {
 	os.Symlink(home, link)
 	if err := sealableDir(link); err == nil {
 		t.Error("the home reached through a link was allowed")
+	}
+}
+
+// Any harness can be sealed (ADR-045 amended 2026-12-22), and pi's sealed
+// cage takes none of the owner's pi: not its settings, MCP servers or
+// extensions, and of its models.json only the cloud providers, pointed at
+// the gateway with a dummy key. A provider of the owner's own with a key in
+// the file stays out.
+func TestAnyHarnessCanBeSealedWithNothingOfTheOwners(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	podman, _ := fakePodman(t, false)
+	m := newTestManager(t, t.TempDir())
+	m.Cages = &Cages{Podman: podman, Image: "localhost/bench:1", Nft: "nft"}
+	m.Register(Pi{}, fakePiBin(t))
+	m.Self = fakePiBin(t) // any file: the gateway's forwarder is the agent's own binary
+	project := t.TempDir()
+	// The owner's pi, where pi reads it (the fake pi sets its own directory).
+	agentDir := piAgentDir()
+	os.MkdirAll(filepath.Join(agentDir, "extensions"), 0o700)
+	os.WriteFile(filepath.Join(agentDir, "models.json"), []byte(`{"providers":{
+		"venice":{"api":"openai-completions","apiKey":"$VENICE_INFERENCE_KEY","models":[{"id":"deepseek-v4-1-flash-1214"}]},
+		"lemonade":{"baseUrl":"http://192.168.0.229:3000/api/v1","apiKey":"the-owners-local-secret","models":[{"id":"x"}]}}}`), 0o600)
+	os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(`{"packages":["git:github.com/x/pi-telegram"]}`), 0o600)
+	os.WriteFile(filepath.Join(agentDir, "mcp.json"), []byte(`{"servers":{"x":{"env":{"TOKEN":"t"}}}}`), 0o600)
+
+	in, err := m.CreateCaged("triage", project, "pi", &Cage{Sealed: true})
+	if err != nil {
+		t.Fatalf("a sealed pi session was refused: %v", err)
+	}
+	if in.Cage == nil || !in.Cage.Sealed {
+		t.Fatalf("not sealed: %+v", in.Cage)
+	}
+	s, _ := m.Get("triage")
+	ms, err := m.sealedMounts(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var private bool
+	for _, x := range ms {
+		for _, owners := range []string{"settings.json", "mcp.json", "extensions", "models.json"} {
+			if x.path == filepath.Join(agentDir, owners) {
+				t.Errorf("the owner's %s is in a sealed cage", owners)
+			}
+		}
+		if x.at == agentDir && strings.HasPrefix(x.path, m.dir) {
+			private = true
+		}
+		if strings.Contains(x.path, ".claude") || x.at == sealedHome+"/.claude" {
+			t.Errorf("Claude Code's directory in a sealed pi cage: %+v", x)
+		}
+	}
+	if !private {
+		t.Errorf("pi has no home of its own in the cage: %+v", ms)
+	}
+
+	files := (Pi{}).GatewayFiles(true)
+	got := files[filepath.Join(agentDir, "models.json")]
+	if strings.Contains(got, "the-owners-local-secret") || strings.Contains(got, "lemonade") || strings.Contains(got, "VENICE_INFERENCE_KEY") {
+		t.Errorf("a sealed cage's models.json carries more than the gateway's providers: %s", got)
+	}
+	if !strings.Contains(got, GatewayBase("venice")) || !strings.Contains(got, "deepseek-v4-1-flash-1214") || !strings.Contains(got, GatewayKey) {
+		t.Errorf("venice is not pointed at the gateway with its models: %s", got)
+	}
+	open := (Pi{}).GatewayFiles(false)[filepath.Join(agentDir, "models.json")]
+	if !strings.Contains(open, "lemonade") {
+		t.Errorf("an ordinary cage lost the owner's own providers: %s", open)
 	}
 }

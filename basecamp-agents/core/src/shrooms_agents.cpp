@@ -211,9 +211,18 @@ int dial(const std::string& address, int timeoutSec, std::string& err,
 
 bool sendAll(int fd, const std::string& data, std::string& err)
 {
+    // A peer that went away must not raise SIGPIPE and take Basecamp down.
+#ifdef MSG_NOSIGNAL
+    const int noSignal = MSG_NOSIGNAL;
+#else
+    // macOS has no MSG_NOSIGNAL; the socket option does the same.
+    int one = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+    const int noSignal = 0;
+#endif
     size_t sent = 0;
     while (sent < data.size()) {
-        ssize_t n = ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
+        ssize_t n = ::send(fd, data.data() + sent, data.size() - sent, noSignal);
         if (n <= 0) {
             err = std::string("write: ") + std::strerror(errno);
             return false;

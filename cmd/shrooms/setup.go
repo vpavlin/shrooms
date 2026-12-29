@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -37,7 +38,7 @@ func cmdInit(args []string) error {
 	adminDir := fs.String("admin-dir", defaultAdminDir(), "where to keep the admin key")
 	noAdmin := fs.Bool("no-admin", false, "do not mint an authority; membership is the network key alone")
 	sock := fs.String("socket", DefaultSocket, "control socket, so a waiting daemon picks this up")
-	label := fs.String("mesh", "", "create an additional mesh with this name (ADR-015)")
+	label := fs.String("mesh", "", "the mesh's name on this device: required, for the first mesh as for any other (ADR-015)")
 	// The authority is a Keycard on a reader rather than a key in a file, so
 	// nothing secret is written here and admitting a device needs the card.
 	card := fs.Bool("keycard", false, "the authority is a Keycard on a reader")
@@ -505,7 +506,11 @@ func reportNext(sock, cfgPath string) {
 	}
 
 	unit := false
-	if _, err := os.Stat("/etc/systemd/system/shrooms.service"); err == nil {
+	if runtime.GOOS == "darwin" {
+		if _, err := os.Stat("/Library/LaunchDaemons/xyz.vpavlin.shrooms.plist"); err == nil {
+			unit = true
+		}
+	} else if _, err := os.Stat("/etc/systemd/system/shrooms.service"); err == nil {
 		unit = true
 	}
 	// Running, but did not take the nudge. Distinguished from "not running" so
@@ -538,7 +543,11 @@ func reportNext(sock, cfgPath string) {
 		fmt.Printf("\nA daemon is running and reads its meshes at startup, so it has\n")
 		fmt.Printf("not picked this up. Restart it:\n")
 		if unit {
-			fmt.Printf("  sudo systemctl restart shrooms\n")
+			if runtime.GOOS == "darwin" {
+				fmt.Printf("  sudo launchctl kickstart -k system/xyz.vpavlin.shrooms\n")
+			} else {
+				fmt.Printf("  sudo systemctl restart shrooms\n")
+			}
 		} else {
 			fmt.Printf("  stop the running daemon and start it again\n")
 		}
@@ -548,13 +557,21 @@ func reportNext(sock, cfgPath string) {
 
 	if unit {
 		fmt.Printf("\nNext:\n")
-		fmt.Printf("  sudo systemctl enable --now shrooms\n")
+		if runtime.GOOS == "darwin" {
+			fmt.Printf("  sudo launchctl bootstrap system /Library/LaunchDaemons/xyz.vpavlin.shrooms.plist\n")
+		} else {
+			fmt.Printf("  sudo systemctl enable --now shrooms\n")
+		}
 		return
 	}
 	fmt.Printf("\nNext, run it:\n")
 	fmt.Printf("  sudo shrooms daemon -v\n")
 	fmt.Printf("\nOr install it as a service first:\n")
-	fmt.Printf("  sudo make install && sudo systemctl enable --now shrooms\n")
+	if runtime.GOOS == "darwin" {
+		fmt.Printf("  sudo make install && sudo launchctl bootstrap system /Library/LaunchDaemons/xyz.vpavlin.shrooms.plist\n")
+	} else {
+		fmt.Printf("  sudo make install && sudo systemctl enable --now shrooms\n")
+	}
 }
 
 // cmdPrepare writes everything except the key.

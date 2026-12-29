@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -44,8 +45,21 @@ func Handler(log *slog.Logger, m *Manager, who Who) http.Handler {
 	}))
 	mux.HandleFunc("GET /v1/harnesses", func(w http.ResponseWriter, r *http.Request) {
 		// With whether sessions can be caged here, for "+ session".
-		writeJSON(w, http.StatusOK, map[string]any{"harnesses": m.Harnesses(), "cage": m.Cages.Status()})
+		// And whether Claude Code is logged in here, so "+ session" can offer
+		// to log it in rather than start a session that cannot answer.
+		writeJSON(w, http.StatusOK, map[string]any{"harnesses": m.Harnesses(), "cage": m.Cages.Status(),
+			"claude_login": m.ClaudeLogin(r.Context(), false)})
 	})
+	// AI Gateway as a model upstream (basecampgw.go, ADR-094): over the
+	// agent's socket only.
+	mux.HandleFunc("GET /v1/llm/basecamp", h.basecampGateway)
+	mux.HandleFunc("PUT /v1/llm/basecamp", h.basecampGateway)
+	mux.HandleFunc("DELETE /v1/llm/basecamp", h.basecampGateway)
+	// Logging this machine's Claude Code in from the apps (login.go, ADR-081).
+	mux.HandleFunc("GET /v1/claude/login", h.claudeLogin)
+	mux.HandleFunc("POST /v1/claude/login", h.claudeLoginStart)
+	mux.HandleFunc("POST /v1/claude/login/{id}/code", h.claudeLoginCode)
+	mux.HandleFunc("DELETE /v1/claude/login", h.claudeLoginCancel)
 	mux.HandleFunc("POST /v1/sessions", h.create)
 	mux.HandleFunc("DELETE /v1/sessions/{name}", h.remove)
 	mux.HandleFunc("PATCH /v1/sessions/{name}", h.update)
@@ -53,8 +67,11 @@ func Handler(log *slog.Logger, m *Manager, who Who) http.Handler {
 	mux.HandleFunc("POST /v1/sessions/{name}/settings", h.update)
 	// Its schedule: its own Scala calendar (schedule.go, ADR-064).
 	mux.HandleFunc("GET /v1/sessions/{name}/schedule", h.scheduleList)
+	// Every session's, for the apps' overview of what runs when (ADR-099).
+	mux.HandleFunc("GET /v1/schedule", h.scheduleAll)
 	mux.HandleFunc("POST /v1/sessions/{name}/schedule", h.scheduleSet)
 	mux.HandleFunc("DELETE /v1/sessions/{name}/schedule/{id}", h.scheduleRemove)
+	mux.HandleFunc("POST /v1/sessions/{name}/schedule/{id}/run", h.scheduleRunNow)
 	mux.HandleFunc("GET /v1/sessions/{name}/history", gzipped(h.history))
 	mux.HandleFunc("GET /v1/sessions/{name}/search", gzipped(h.search))
 	mux.HandleFunc("POST /v1/sessions/{name}/files", h.upload)
@@ -90,6 +107,14 @@ func Handler(log *slog.Logger, m *Manager, who Who) http.Handler {
 	// Tasks (tasks.go): the apps' list, and the worker's word on one.
 	mux.HandleFunc("GET /v1/tasks", gzipped(h.tasksList))
 	mux.HandleFunc("POST /v1/tasks/{id}", h.taskUpdate)
+	mux.HandleFunc("GET /v1/goals", h.goalsHandler)
+	mux.HandleFunc("POST /v1/goals", h.goalsHandler)
+	mux.HandleFunc("GET /v1/goals/{id}", h.goal)
+	mux.HandleFunc("POST /v1/goals/{id}/status", h.goalStatus)
+	mux.HandleFunc("POST /v1/goals/{id}/state", h.goalState)
+	mux.HandleFunc("POST /v1/goals/{id}/tasks", h.goalTask)
+	mux.HandleFunc("POST /v1/goals/{id}/archive", h.goalArchive)
+	mux.HandleFunc("GET /v1/sessions/{name}/context", h.sessionContext)
 	// The asker's acknowledgement, as A2A's AckTask, for apps whose way to an
 	// agent is the /v1 API (Basecamp's core forwards nothing else).
 	mux.HandleFunc("POST /v1/tasks/{id}/ack", h.taskAck)
@@ -285,6 +310,8 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 		Responsibilities *[]string `json:"responsibilities"`
 		// Whether other agents may start it fresh (ADR-072).
 		FreshByAgents *bool `json:"fresh_by_agents"`
+		// What a message sent while it works does: steer or queue (ADR-097).
+		WhileWorking *string `json:"while_working"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		fail(w, http.StatusBadRequest, err)
@@ -317,6 +344,13 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.log.Info("fresh by agents", "session", s.Name(), "on", *req.FreshByAgents, "by", h.caller(r))
+	}
+	if req.WhileWorking != nil {
+		if err := s.SetWhileWorking(*req.WhileWorking, h.caller(r)); err != nil {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
+		h.log.Info("while working", "session", s.Name(), "how", *req.WhileWorking, "by", h.caller(r))
 	}
 	if req.Model != nil {
 		if err := s.SetModel(*req.Model, h.caller(r)); err != nil {
@@ -400,6 +434,16 @@ func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"path": path})
 }
 
+// readAway reads an upload this handler is refusing or does not need, up to
+// MaxUpload, so its sender is answered. net/http reads on past an unread body
+// only so far, then closes the connection under the sender, who is still
+// writing: the apps saw "Connection reset by peer" for a voice note sent to a
+// machine without speech-to-text, and for one sent twice, instead of the
+// answer (bosgame-ab27, 2026-12-17).
+func readAway(r *http.Request) {
+	io.Copy(io.Discard, io.LimitReader(r.Body, MaxUpload))
+}
+
 // transcribe keeps a voice note like any other file and returns its text,
 // transcribed on this machine: ?name=<file name>&lang=<code or auto>. The
 // phone puts the text in the message box, to be read and corrected first.
@@ -409,6 +453,7 @@ func (h *handler) transcribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.m.STT == nil {
+		readAway(r)
 		fail(w, http.StatusNotImplemented, fmt.Errorf("no speech-to-text on this machine: see shrooms-agent --help (-stt-model)"))
 		return
 	}
@@ -529,9 +574,50 @@ func (h *handler) message(w http.ResponseWriter, r *http.Request) {
 	}
 	// ID, from the device's outbox, makes sending again harmless: one
 	// already taken answers 200 {"duplicate":true} and is not sent twice.
-	var req struct{ Text, ID string }
+	var req struct{ Text, ID, Goal, Parent string }
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	// "Goal: …" from the owner is a goal (ADR-096), from any app; from an
+	// agent's session it is only words.
+	if rest, ok := goalPrefix(req.Text); ok {
+		if sender, _ := h.sender(r); sender == "" {
+			s.mu.Lock()
+			dup := s.seen(req.ID)
+			s.mu.Unlock()
+			if dup {
+				writeJSON(w, http.StatusOK, map[string]bool{"duplicate": true})
+				return
+			}
+			g, err := h.m.NewGoal(s, "", rest, "", h.caller(r), req.ID, false)
+			if err != nil {
+				fail(w, http.StatusConflict, err)
+				return
+			}
+			writeJSON(w, http.StatusAccepted, map[string]any{"goal": g})
+			return
+		}
+	}
+	// A note about a task this session asked runs under the goal that task
+	// served (ADR-096): said by the worker's agent, or, from an older one,
+	// found among the tasks this machine's goals recorded. Under the goal the
+	// session leads now, a reply to an earlier goal's task was reported to the
+	// wrong goal (bosgame-ab27/bosgame, 2026-12-17).
+	h.m.goalTaskEnded(req.Text)
+	if link := h.m.noteGoal(s, req.Text, linkFrom(map[string]any{"shrooms/goal": req.Goal, "shrooms/parent": req.Parent})); link.Goal != "" {
+		s.mu.Lock()
+		dup := s.seen(req.ID)
+		s.mu.Unlock()
+		if dup {
+			writeJSON(w, http.StatusOK, map[string]bool{"duplicate": true})
+			return
+		}
+		if err := s.SendTurn(req.Text, h.caller(r), req.ID, link.Goal, link.Parent); err != nil {
+			fail(w, http.StatusConflict, err)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	dup, err := s.SendID(req.Text, h.caller(r), req.ID)
@@ -573,6 +659,7 @@ func (h *handler) voice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.m.STT == nil {
+		readAway(r)
 		fail(w, http.StatusNotImplemented, fmt.Errorf("no speech-to-text on this machine: see shrooms-agent --help (-stt-model)"))
 		return
 	}
@@ -581,6 +668,7 @@ func (h *handler) voice(w http.ResponseWriter, r *http.Request) {
 	dup := s.seen(id)
 	s.mu.Unlock()
 	if dup {
+		readAway(r)
 		writeJSON(w, http.StatusOK, map[string]bool{"duplicate": true})
 		return
 	}
@@ -630,6 +718,7 @@ func (h *handler) interrupt(w http.ResponseWriter, r *http.Request) {
 	// The owner stopped it: its tasks are not to be pushed on behind their
 	// back, until someone writes to the session again.
 	h.m.pauseTasks(s.Name())
+	h.m.pauseGoals(s.Name())
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -853,6 +942,32 @@ func (h *handler) scheduleList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"routines": evs, "paused": paused})
 }
 
+// scheduleAll is every session's routines that the asker may see, with the
+// machine's name: one call per machine for the overview.
+func (h *handler) scheduleAll(w http.ResponseWriter, r *http.Request) {
+	type sessionRoutines struct {
+		Session  string        `json:"session"`
+		Routines []RoutineView `json:"routines"`
+		Paused   string        `json:"paused,omitempty"`
+	}
+	out := []sessionRoutines{}
+	for _, in := range h.m.List() {
+		if !h.visible(r, in.Name) {
+			continue
+		}
+		s, ok := h.m.Get(in.Name)
+		if !ok {
+			continue
+		}
+		evs, paused, err := h.m.ScheduleList(s)
+		if err != nil || len(evs) == 0 {
+			continue
+		}
+		out = append(out, sessionRoutines{Session: in.Name, Routines: evs, Paused: paused})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"machine": h.m.selfName(), "sessions": out})
+}
+
 func (h *handler) scheduleSet(w http.ResponseWriter, r *http.Request) {
 	s, ok := h.session(w, r)
 	if !ok {
@@ -863,13 +978,32 @@ func (h *handler) scheduleSet(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	id, err := h.m.ScheduleSet(s, rt)
+	// The session's own schedule tool says so, and a cage's proxy says so for
+	// it; the apps do not (ADR-099).
+	bySession := r.Header.Get(FromSessionHeader) == s.Name() || r.Header.Get(cagedHeader) != ""
+	id, err := h.m.ScheduleSet(s, rt, bySession)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
 	h.log.Info("routine set", "session", s.Name(), "routine", rt.Title, "by", h.caller(r))
 	writeJSON(w, http.StatusOK, map[string]string{"id": id})
+}
+
+// scheduleRunNow is the owner's "run now": the routine runs at once, woken
+// whatever its checks print (ADR-099).
+func (h *handler) scheduleRunNow(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.session(w, r)
+	if !ok {
+		return
+	}
+	rec, err := h.m.ScheduleRunNow(s, r.PathValue("id"))
+	if err != nil {
+		fail(w, http.StatusConflict, err)
+		return
+	}
+	h.log.Info("routine run now", "session", s.Name(), "id", r.PathValue("id"), "by", h.caller(r), "result", rec.Result)
+	writeJSON(w, http.StatusOK, rec)
 }
 
 func (h *handler) scheduleRemove(w http.ResponseWriter, r *http.Request) {

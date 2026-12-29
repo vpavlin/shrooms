@@ -78,6 +78,9 @@ Item {
     property var voiceCalls: []
     property var usageAsked: []
     property bool noConversations: false
+    // Claude Code's login on the machine (ADR-081): 0 logged out, 1 a code
+    // handed in, 2 logged in.
+    property int loginPhase: -1
     property var gatherAddrs: []
     property int gatheredAsked: 0
     property var usageBody: ({ machine: "laptop",
@@ -106,6 +109,10 @@ Item {
     Main {
         id: view
         anchors.fill: parent
+        // The fixtures' sessions are dated October 2026; by the clock most
+        // would be "inactive" and folded away (ADR-093), so their cards would
+        // not be there to check. INACTIVE below checks the real rule.
+        inactiveMs: 1e15
         bridge: QtObject {
             // As Basecamp's logos object: subscribe, and the event signal.
             signal moduleEventReceived(string moduleName, string eventName, var data)
@@ -281,6 +288,20 @@ Item {
                 }
                 if (method === "agentGet" && String(args[1]) === "/v1/harnesses" && top.aiDown)
                     return JSON.stringify({ error: "agent", detail: "cannot reach fdb0::1: connection timed out" })
+                if (method === "agentGet" && String(args[1]) === "/v1/claude/login")
+                    return JSON.stringify(top.loginPhase >= 1 ? { logged_in: true, method: "claude.ai", email: "owner@example.org",
+                                                                   flow: { id: "f1", state: "done", started: "2026-11-08T10:00:00Z" } }
+                                                              : { logged_in: false })
+                if (method === "agentPost" && String(args[1]) === "/v1/claude/login") {
+                    top.lastPostPath = args[1]
+                    return JSON.stringify({ id: "f1", url: "https://claude.com/cai/oauth/authorize?code=true&state=x", state: "waiting", started: "2026-11-08T10:00:00Z" })
+                }
+                if (method === "agentPost" && String(args[1]) === "/v1/claude/login/f1/code") {
+                    top.lastPost = args[2]; top.lastPostPath = args[1]; top.loginPhase = 1
+                    return JSON.stringify({ flow: { id: "f1", state: "checking", started: "2026-11-08T10:00:00Z" }, login: { logged_in: false } })
+                }
+                if (method === "agentGet" && String(args[1]) === "/v1/harnesses" && top.loginPhase === 0) return JSON.stringify({ harnesses: [
+                    { name: "claude", title: "Claude Code", caps: { approve: true, takeover: true } } ], claude_login: { logged_in: false } })
                 if (method === "agentGet" && String(args[1]) === "/v1/harnesses") return JSON.stringify({ harnesses: [
                     { name: "claude", title: "Claude Code", caps: { approve: true, takeover: true } },
                     { name: "pi", title: "pi", caps: { approve: false, takeover: false } } ],
@@ -316,6 +337,13 @@ Item {
             console.error("HOSTS=" + view.shownHosts.length + " SESSIONS=" + view.shownHosts[0].sessions.length
                           + " ENTRIES=" + view.agentHosts.length + " MESHES=" + view.shownHosts[0].meshes.join(","))
             console.error("PROBED=" + top.lastFind)
+            // ADR-093: "notes" (idle, last active in October) is listed apart;
+            // "shrooms" (waiting) stays in its machine's list.
+            // The rule itself, with the real three days, without folding the
+            // cards the later checks look at.
+            var threeDays = 3 * 24 * 3600 * 1000, ss = view.shownHosts[0].sessions
+            console.error("INACTIVE=" + ss.filter(function(x) { return view.isInactive(x, threeDays) }).map(function(x) { return x.name }).join(",")
+                          + " LISTED=" + ss.filter(function(x) { return !x.starred && !view.isInactive(x, threeDays) }).map(function(x) { return x.name }).join(","))
             view.openSession(view.agentHosts[0], "shrooms")
         }
     }
@@ -703,6 +731,24 @@ Item {
             view.nsHarness = "pi"
             console.error("HARNESS offered=" + offered + " sent=" + made.harness + " auto=" + made.auto_approve
                           + " label=[" + view.harnessLabel("pi") + "][" + view.harnessLabel("claude") + "]")
+            // Claude Code not logged in on the machine: "+ session" offers to
+            // log it in, opens the sign-in page, sends the code, and shows it
+            // logged in once the agent says so (ADR-081).
+            var loggedInBefore = view.loginNeeded
+            top.loginPhase = 0
+            view.nsHarness = "claude"
+            view.loadHarnesses(view.agentHosts[0])
+            var needed = view.loginNeeded
+            view.loginStart(view.agentHosts[0])
+            var opened = top.lastOpen, waiting = view.loginFlow ? view.loginFlow.state : ""
+            view.loginCode = " abc123 "
+            view.loginSend(view.agentHosts[0])
+            var sent = JSON.parse(top.lastPost).code, checking = view.loginFlow ? view.loginFlow.state : ""
+            view.loginPoll(view.agentHosts[0])
+            console.error("LOGIN before=" + loggedInBefore + " needed=" + needed + " opened=" + (opened.indexOf("https://claude.com/cai/oauth/") === 0)
+                          + " waiting=" + waiting + " sent=" + sent + " checking=" + checking
+                          + " then=" + view.loginFlow.state + " email=" + view.claudeLogin.email + " needed=" + view.loginNeeded)
+            top.loginPhase = -1
             view.loadHarnesses(null)
             view.agentCreating = true
             view.openSession(view.agentHosts[0], "shrooms")
@@ -1341,6 +1387,7 @@ Item {
             var many = []
             for (var i = 0; i < 12; i++) many.push({ name: "m" + i, address: "fd00::" + (i + 1), mesh: "office", lastSeen: 1,
                 sessions: [{ name: "a" + i, state: "idle", turns: 0 }, { name: "b" + i, state: "idle", turns: 0 }] })
+            var kept = view.agentHosts
             view.agentHosts = many
             Qt.callLater(function() {
                 view.hostScroll(180)
@@ -1352,7 +1399,11 @@ Item {
                     // The reader scrolls up to the top: a refresh leaves them there.
                     view.hostScrollByHand(0)
                     view.agentHosts = many.slice()
-                    Qt.callLater(function() { Qt.callLater(function() { top.hostScrollTop = Math.round(view.hostScroll()) }) })
+                    // Then the real machines back, as the view's own poll
+                    // would put them: the checks after this one read them,
+                    // and waiting for that poll made them pass or fail on
+                    // timing (2026-12-09).
+                    Qt.callLater(function() { Qt.callLater(function() { top.hostScrollTop = Math.round(view.hostScroll()); view.agentHosts = kept }) })
                 }) })
             })
         }

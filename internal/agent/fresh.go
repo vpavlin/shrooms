@@ -53,6 +53,43 @@ func (s *Session) SetFreshByAgents(on bool, by string) error {
 	return s.m.save()
 }
 
+// whileWorking is the Info word for queueWorking, where the harness can
+// steer. Called with s.mu held.
+func (s *Session) whileWorking() string {
+	if s.harness == nil || !s.harness.Caps().Steer {
+		return ""
+	}
+	if s.queueWorking {
+		return "queue"
+	}
+	return "steer"
+}
+
+// SetWhileWorking chooses what a message sent while the session works does:
+// "steer" goes in at its next step, "queue" waits for the turn to end
+// (ADR-097). Refused for a harness that cannot steer.
+func (s *Session) SetWhileWorking(how, by string) error {
+	s.mu.Lock()
+	if s.harness == nil || !s.harness.Caps().Steer {
+		s.mu.Unlock()
+		return fmt.Errorf("%s cannot be steered while it works: its messages wait for the turn to end", s.Name())
+	}
+	switch how {
+	case "steer":
+		s.queueWorking = false
+	case "queue":
+		s.queueWorking = true
+	default:
+		s.mu.Unlock()
+		return fmt.Errorf("while_working %q: steer or queue", how)
+	}
+	s.record("setting", by, map[string]string{"while_working": how})
+	s.mu.Unlock()
+	s.m.mu.Lock()
+	defer s.m.mu.Unlock()
+	return s.m.save()
+}
+
 // NewConversation starts s on a fresh conversation: its process stopped and
 // its conversation id forgotten, so the next message begins a new one; the
 // old one stays in the harness's transcripts and the session's events. A

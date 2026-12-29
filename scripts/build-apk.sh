@@ -39,6 +39,9 @@ if [ "${AGENTS:-0}" = "1" ]; then
 elif [ "${RELEASE:-0}" = "1" ]; then
     TASK=assembleRelease
     ARGS="-PversionCode=${VERSION_CODE:-1} -PversionName=${VERSION_NAME:-0.1-prototype}"
+    # APP_ID publishes the release under another application id (a fork's own).
+    # Release only: Shrooms Agents is recognised by its package name.
+    [ -n "${APP_ID:-}" ] && ARGS="$ARGS -PapplicationId=$APP_ID"
     BUILT=android/app/build/outputs/apk/release/app-release-unsigned.apk
     OUTPUT=android/shrooms-unsigned.apk
 else
@@ -47,6 +50,10 @@ else
     BUILT=android/app/build/outputs/apk/debug/app-debug.apk
     OUTPUT=android/shrooms.apk
 fi
+
+# EMULATOR=1 adds the x86_64 libraries to a release or agents build, which is
+# arm64 only otherwise. To try one in the emulator; never published.
+[ "${EMULATOR:-0}" = "1" ] && ARGS="$ARGS -Pemulator=true"
 
 echo "==> building the APK ($TASK)"
 docker run --rm \
@@ -60,8 +67,15 @@ docker run --rm \
         # Gradle is fetched by the wrapper if present, else installed here.
         if [ ! -x ./gradlew ]; then
             apt-get update -qq && apt-get install -y -qq wget unzip >/dev/null 2>&1
-            wget -q https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -O /tmp/g.zip
-            unzip -q /tmp/g.zip -d /opt && ln -sf /opt/gradle-8.11.1/bin/gradle /usr/local/bin/gradle
+            # Kept beside the caches: fetched for every build, a slow day at
+            # gradle.org was a quarter of an hour each. The sum is the published one.
+            ZIP=/gradle/gradle-8.11.1-bin.zip
+            SUM="f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $ZIP"
+            if ! echo "$SUM" | sha256sum -c --status 2>/dev/null; then
+                wget -q https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -O "$ZIP"
+                echo "$SUM" | sha256sum -c --quiet
+            fi
+            unzip -q "$ZIP" -d /opt && ln -sf /opt/gradle-8.11.1/bin/gradle /usr/local/bin/gradle
             GRADLE=gradle
         else
             GRADLE=./gradlew

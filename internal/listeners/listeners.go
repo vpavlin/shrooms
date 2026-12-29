@@ -1,18 +1,20 @@
-// Package listeners finds what is listening on this device's mesh addresses.
+// Package listeners finds what is listening where this device's peers can
+// open it.
 //
-// The point is a binding, not a scan. A service bound to the overlay address —
-// sshd on fd3b:…:22 rather than on :: — is reachable by mesh members and by
-// nothing else: not the LAN, not a café network, not the internet. That makes
-// the bind itself the access control, which is stronger than anything the
-// forwarder in internal/service can offer and needs no forwarder at all
-// (ADR-026).
+// Two kinds of socket count.
 //
-// What is missing in that arrangement is only that nobody is told. This finds
-// the ports so they can be announced.
+// A service bound to the overlay address — sshd on fd3b:…:22 rather than on
+// :: — is reachable by mesh members and by nothing else. The bind itself is
+// the access control, which is stronger than the forwarder in internal/service
+// and needs no forwarder at all (ADR-026). Every such socket is announced,
+// named when the port is well known and numbered otherwise.
 //
-// Deliberately narrow: a socket bound to :: or to a LAN address is *not*
-// mesh-only, and advertising it as though it were would be a lie about who can
-// reach it. Only sockets whose local address is exactly one of ours count.
+// A service bound to 0.0.0.0 or :: is reachable on the mesh address too, and
+// also on the LAN. It is not mesh-only, so a random port there stays quiet:
+// announcing it would be a guess about a program, and a debug server somebody
+// forgot. A port that belongs to one common program is named anyway. Jellyfin
+// on 8096 is Jellyfin whether or not it was bound to the overlay, and the name
+// is the part a peer cannot see by connecting.
 package listeners
 
 import (
@@ -47,10 +49,16 @@ func (l Listener) Spec() string {
 	return name + ":" + strconv.Itoa(int(l.Port))
 }
 
-// procTCP6 and procUDP6 are where Linux publishes this. Variables so a test can
-// point them at a fixture; there is no portable API for the question and
-// parsing /proc is what every tool that answers it does.
+// The /proc tables Linux publishes this in. Variables so a test can point
+// them at a fixture; there is no portable API for the question and parsing
+// /proc is what every tool that answers it does.
+//
+// IPv4 listeners live in tcp and udp. A Docker published port is one of
+// those, and it never appears in the v6 table. The v6 tables also carry
+// IPv4-mapped wildcards, which parseLocal turns back into 0.0.0.0.
 var (
+	procTCP  = "/proc/net/tcp"
+	procUDP  = "/proc/net/udp"
 	procTCP6 = "/proc/net/tcp6"
 	procUDP6 = "/proc/net/udp6"
 )
@@ -58,10 +66,10 @@ var (
 // listenState is TCP_LISTEN in the st column.
 const listenState = "0A"
 
-// On is what is listening on any of the given addresses.
-//
-// Sorted by port so the result is stable: this ends up in an announcement, and
-// a list that reorders itself would look like a change every time.
+// On is what is listening on any of the given addresses, plus common services
+// listening on the wildcard. Sorted by port so the result is stable: this
+// ends up in an announcement, and a list that reorders itself would look like
+// a change every time.
 func On(addrs []netip.Addr) ([]Listener, error) {
 	want := map[netip.Addr]bool{}
 	for _, a := range addrs {
@@ -69,22 +77,41 @@ func On(addrs []netip.Addr) ([]Listener, error) {
 	}
 
 	var out []Listener
-	tcp, err := parseProc(procTCP6, "tcp", want, true)
-	if err != nil {
-		return nil, err
+	for _, src := range []struct {
+		path, proto string
+		listening   bool
+	}{
+		{procTCP, "tcp", true},
+		{procTCP6, "tcp", true},
+		// UDP has no listen state — a bound socket is simply bound. WireGuard's
+		// own socket binds the wildcard and has no common-service name, so it
+		// stays out: it is how the mesh is reached, not something on it.
+		{procUDP, "udp", false},
+		{procUDP6, "udp", false},
+	} {
+		found, err := parseProc(src.path, src.proto, want, src.listening)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, found...)
 	}
-	out = append(out, tcp...)
 
-	// UDP has no listen state — a bound socket is simply bound — so anything
-	// on one of our addresses counts. WireGuard's own socket is not among them:
-	// it binds the wildcard address, being how the mesh is reached rather than
-	// something reachable on it.
-	udp, err := parseProc(procUDP6, "udp", want, false)
-	if err != nil {
-		return nil, err
+	// One entry per port. The same service shows up in the v4 table and again
+	// as a mapped address in the v6 table; announcing it twice says nothing.
+	// An exact bind wins over a wildcard for the same port, so the address we
+	// keep is the narrower one.
+	best := map[string]Listener{}
+	for _, l := range out {
+		key := l.Proto + "/" + strconv.Itoa(int(l.Port))
+		prev, ok := best[key]
+		if !ok || (prev.Addr.Unmap().IsUnspecified() && !l.Addr.Unmap().IsUnspecified()) {
+			best[key] = l
+		}
 	}
-	out = append(out, udp...)
-
+	out = out[:0]
+	for _, l := range best {
+		out = append(out, l)
+	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Port != out[j].Port {
 			return out[i].Port < out[j].Port
@@ -123,7 +150,7 @@ func parseProc(path, proto string, want map[netip.Addr]bool, listening bool) ([]
 			continue
 		}
 		addr, port, ok := parseLocal(fields[1])
-		if !ok || !want[addr] {
+		if !ok || !counts(addr, port, want) {
 			continue
 		}
 		// One entry per port: a service listening on two of our addresses is
@@ -137,29 +164,46 @@ func parseProc(path, proto string, want map[netip.Addr]bool, listening bool) ([]
 	return out, sc.Err()
 }
 
-// parseLocal decodes the "local_address" column: an IPv6 address as four
-// little-endian 32-bit words in hex, a colon, then the port in hex.
+// counts reports whether this socket is one we announce.
+//
+// Exactly one of our mesh addresses: always, named or not. A wildcard
+// (0.0.0.0, ::, or the v4-mapped form of either): only when the port is a
+// common service. Anything else — a LAN address, a leftover debug port on
+// the wildcard — is not ours to name.
+func counts(addr netip.Addr, port uint16, want map[netip.Addr]bool) bool {
+	if want[addr] || want[addr.Unmap()] {
+		return true
+	}
+	return addr.Unmap().IsUnspecified() && commonOnWildcard(port)
+}
+
+// parseLocal decodes the "local_address" column: an IPv4 address as one
+// little-endian word, or an IPv6 address as four, then the port in hex.
 //
 // The byte order is the part worth being careful about. /proc prints each
 // 32-bit word in host order, so on a little-endian machine every group of four
 // bytes is reversed relative to the address as written.
 func parseLocal(s string) (netip.Addr, uint16, bool) {
 	host, portHex, ok := strings.Cut(s, ":")
-	if !ok || len(host) != 32 {
+	if !ok || (len(host) != 8 && len(host) != 32) {
+		return netip.Addr{}, 0, false
+	}
+	port, err := strconv.ParseUint(portHex, 16, 16)
+	if err != nil {
 		return netip.Addr{}, 0, false
 	}
 	raw, err := hex.DecodeString(host)
 	if err != nil {
 		return netip.Addr{}, 0, false
 	}
+	if len(raw) == 4 {
+		v := binary.LittleEndian.Uint32(raw)
+		return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}), uint16(port), true
+	}
 	var b [16]byte
 	for i := 0; i < 4; i++ {
 		w := binary.LittleEndian.Uint32(raw[i*4 : i*4+4])
 		binary.BigEndian.PutUint32(b[i*4:i*4+4], w)
-	}
-	port, err := strconv.ParseUint(portHex, 16, 16)
-	if err != nil {
-		return netip.Addr{}, 0, false
 	}
 	return netip.AddrFrom16(b), uint16(port), true
 }
@@ -196,16 +240,60 @@ func WellKnown(port uint16) string {
 		return "proxmox"
 	case 8080, 8000:
 		return "http-alt"
+	case 2283:
+		return "immich"
+	case 4533:
+		return "audiobookshelf"
+	case 5055:
+		return "seerr"
+	case 6767:
+		return "bazarr"
+	case 7387:
+		return "shrooms-agent"
+	case 7389:
+		return "foray"
 	case 7392:
 		return "loam" // Loam's shrooms_mesh bearer: Scala and other Loam apps syncing over the mesh (ADR-064)
+	case 7575:
+		return "homarr"
+	case 7878:
+		return "radarr"
 	case 8096:
 		return "jellyfin"
+	case 8123:
+		return "home-assistant"
+	case 8686:
+		return "lidarr"
+	case 8920:
+		return "navidrome"
+	case 8989:
+		return "sonarr"
 	case 9090:
 		return "cockpit"
+	case 9117:
+		return "jackett"
+	case 9180:
+		return "metrics"
+	case 9696:
+		return "prowlarr"
 	case 11434:
 		return "ollama"
+	case 32400:
+		return "plex"
 	}
 	return ""
+}
+
+// commonOnWildcard is the part of WellKnown that is one program rather than
+// a generic protocol. A wildcard listener on 8080 might be anything, so
+// naming it would be a guess. Jellyfin's port is Jellyfin's.
+func commonOnWildcard(port uint16) bool {
+	switch port {
+	case 53, 80, 443, 3000, 8000, 8080:
+		return false
+	default:
+		return WellKnown(port) != ""
+	}
 }
 
 // String is for logs.

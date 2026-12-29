@@ -13,7 +13,8 @@ work="$(mktemp -d)"
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
 src="$here/../core/src"
 g++ -std=c++17 -O1 -Wall -pthread -I"$inc" -I"$nl" -o "$work/core_check" \
-    "$here/core_check.cpp" "$src/shrooms_agents_core_impl.cpp" "$src/doc_chat.cpp" "$src/shrooms_agents.cpp"
+    "$here/core_check.cpp" "$src/shrooms_agents_core_impl.cpp" "$src/doc_chat.cpp" "$src/shrooms_agents.cpp" \
+    "$here/core_check_stubs.cpp"
 python3 -I "$here/fake_agent.py" "$work/agent.sock" "$work/agent.log" &
 for _ in $(seq 50); do [ -S "$work/agent.sock" ] && break; sleep 0.1; done
 touch "$work/agent.log"

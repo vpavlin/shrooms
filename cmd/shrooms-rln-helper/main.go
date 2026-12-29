@@ -41,6 +41,7 @@ func run(args []string) error {
 	session := fs.String("session", defaultLogosctlSession(), "the logosctl session where rln_module runs (LOGOSCTL_CONFIG_DIR)")
 	registry := fs.String("registry", logosTestRelayRegistry, "RLN registry, CAIP-10")
 	identifier := fs.String("identifier", deliveryRLNIdentifier, "RLN application scope, 64 hex")
+	upScript := fs.String("up-script", "", "run when the session or rln_module is missing (load, unlock, start), then retry once; at most every 30s")
 	verbose := fs.Bool("v", false, "log every request")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: shrooms-rln-helper [flags]\n\n"+
@@ -73,6 +74,7 @@ func run(args []string) error {
 	log.Info("rln helper", "listen", ln.Addr(), "session", *session, "registry", *registry)
 	return rln.Serve(ln, &rln.Logosctl{
 		Bin: *bin, SessionDir: *session, Registry: *registry, Identifier: *identifier,
+		UpScript: *upScript,
 	}, log)
 }
 

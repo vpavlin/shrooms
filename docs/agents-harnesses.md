@@ -1,6 +1,6 @@
 # Shrooms Agents: logging in, and harnesses other than Claude Code
 
-**Status:** section 1 is for discussion; section 2 is built (2026-10-04):
+**Status:** section 1 is built (2026-11-08, ADR-081); section 2 is built (2026-10-04):
 harnesses are pluggable, and pi is the first one added.
 
 ## 1. A machine whose Claude Code is not logged in
@@ -37,6 +37,12 @@ logging in is something done once on the machine, outside any session.
 **Recommendation:** (a) now; (b) only if logging machines in turns out to be
 frequent — for a handful of machines it is a once-a-year chore.
 
+**Built, 2026-11-08 (ADR-081):** both. Claude Code now has `claude auth
+status --json` and a `claude auth login` that runs without a terminal, so (b)
+no longer depends on scraping an interactive flow: the agent reports the
+login, "+ session" offers to log the machine in, and success is read from
+`claude auth status`.
+
 ## 2. Harnesses: Claude Code, pi, and the next one
 
 Decided 2026-10-04: the open ones matter — pi and OpenCode — then Claude Code
@@ -62,7 +68,8 @@ session on it:
   config decides. It is deliberately not defaulted to a free model: most of
   OpenCode's free ones are stealth — unreleased and anonymous, free "for a
   limited time" — and a default naming one would rot.
-- **It can be caged and sealed** (ADR-062). It keeps every project's
+- **It can be caged** (ADR-062), but not sealed: a sealed cage runs Claude
+  Code alone (`canSeal` in internal/agent/sealed.go). It keeps every project's
   conversations in one database, so a caged session gets a database of its
   own: the owner's is never mounted, which is ADR-060's line, and the
   consequence is that the cage's conversations are the cage's. Its config file

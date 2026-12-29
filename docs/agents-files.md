@@ -15,6 +15,15 @@ takes files from senders it allows. Decided in
 The file goes from the sender's machine to the receiver's agent, at most
 100 MB. Nothing is published or offered for others to fetch: this is push only.
 
+**Who sent it.** The machine is the mesh's word: the receiver names it from
+the address the file came from, which WireGuard authenticates. The session is
+that machine's word, in `X-Shrooms-From-Session`, so a process on the sending
+machine (which runs as its owner) could name any session there, but no session
+on another machine. A cage cannot name itself at all: its proxy states its
+session, and that is taken over anything the request says. The lists of who a
+session takes files and tasks from are therefore exact about machines and
+cages, and about uncaged sessions only as far as their machine is trusted.
+
 ## Publishing
 
 To give people (or any agent) a file as a link, a session publishes it

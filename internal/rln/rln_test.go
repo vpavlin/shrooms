@@ -7,6 +7,9 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -124,5 +127,61 @@ func TestClientWithoutHelper(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(c.MembershipState()), &st); err != nil || st.Error["class"] != "transient" {
 		t.Errorf("no helper: %+v (%v)", st, err)
+	}
+}
+
+// A session that lost rln_module (a reboot) is brought back by the up script,
+// and the request that found it missing is answered, not failed.
+func TestHealsALostModule(t *testing.T) {
+	dir := t.TempDir()
+	up := filepath.Join(dir, "up.sh")
+	fake := filepath.Join(dir, "logosctl")
+	loaded := filepath.Join(dir, "loaded")
+	if err := os.WriteFile(up, []byte("#!/bin/sh\ntouch "+loaded+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fake, []byte(`#!/bin/sh
+if [ -e `+loaded+` ]; then
+  echo '`+outQuota+`'
+else
+  echo '{"code":"MODULE_NOT_LOADED","message":"Module rln_module is not loaded","status":"error"}'
+fi
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l := &Logosctl{Bin: fake, SessionDir: dir, Registry: "r", Identifier: "i", UpScript: up}
+	got, err := l.Answer(context.Background(), Request{Op: OpEpochQuota, Timestamp: 1})
+	if err != nil {
+		t.Fatalf("not healed: %v", err)
+	}
+	if !strings.Contains(got, `"remaining":100`) {
+		t.Errorf("reply after healing: %s", got)
+	}
+
+	// Without an up script it stays an error, which the client reports as
+	// transient.
+	os.Remove(loaded)
+	l2 := &Logosctl{Bin: fake, SessionDir: dir, Registry: "r", Identifier: "i"}
+	if _, err := l2.Answer(context.Background(), Request{Op: OpEpochQuota, Timestamp: 1}); err == nil {
+		t.Error("a missing module must be an error without an up script")
+	}
+}
+
+// Status reads RLN from the replies the library got.
+func TestStatsFollowReplies(t *testing.T) {
+	var tr tracker
+	now := time.Unix(1764670000, 0)
+	tr.observe(OpMembershipState, `{"state":"active","leaf_index":4,"rate_limit":100}`, now)
+	tr.observe(OpEpochQuota, `{"error":null,"success":true,"value":{"epoch_index":9,"rate_limit":100,"remaining":80}}`, now)
+	tr.observe(OpGenerateProof, `{"error":null,"success":true,"value":{"proof_canonical":"ab"}}`, now)
+	s := tr.snapshot()
+	if s.State != "active" || s.LeafIndex != 4 || s.RateLimit != 100 || s.Remaining == nil || *s.Remaining != 80 || s.Proofs != 1 || !s.LastProof.Equal(now) {
+		t.Errorf("after good replies: %+v", s)
+	}
+	later := now.Add(time.Minute)
+	tr.observe(OpGenerateProof, failure(OpGenerateProof, classTransient, "rln_helper", "logosctl: MODULE_NOT_LOADED: gone"), later)
+	s = tr.snapshot()
+	if s.Failures != 1 || !s.LastFail.Equal(later) || !strings.Contains(s.LastError, "MODULE_NOT_LOADED") {
+		t.Errorf("after a failure: %+v", s)
 	}
 }

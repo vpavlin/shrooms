@@ -1,0 +1,58 @@
+name: libp2p-module
+
+# Builds the libp2p_module the relay advertiser image carries
+# (deps/libp2p-module/flake.nix, ADR-090), on a native runner for each
+# architecture. Published by hand, like the deps workflow: the artifacts are
+# attached to a release, their sums go into deps/CHECKSUMS, and
+# scripts/fetch-libp2p-module.sh fetches them.
+
+on:
+  workflow_dispatch:
+  # Also on a change to the pin, so a pull request shows that it builds and
+  # carries the artifacts to attach. A manual run only works once the
+  # workflow is on the default branch.
+  pull_request:
+    paths:
+      - deps/libp2p-module/**
+      - .github/workflows/libp2p-module.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    name: libp2p_module (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned by commit, as in ci.yml: this builds a published artifact.
+      - uses: DeterminateSystems/nix-installer-action@33c9ab3ef95cd57c164d9d6eb1f9a46338538d41 # v22
+      - uses: DeterminateSystems/magic-nix-cache-action@55718cd9ebf1737a061487d5ada21abf31e99a98 # v14
+
+      - name: Build
+        run: nix build ./deps/libp2p-module#lgx-portable --print-build-logs
+
+      - name: Package
+        run: |
+          lgx=$(find -L result -name '*.lgx' | head -1)
+          [ -n "$lgx" ] || { echo "no .lgx was produced"; exit 1; }
+          tar xzOf "$lgx" manifest.json | python3 -c '
+          import json, sys
+          m = json.load(sys.stdin)
+          print(m["name"], m["version"], m.get("main"))
+          '
+          cp "$lgx" libp2p_module-linux-${{ matrix.arch }}.lgx
+          sha256sum libp2p_module-linux-${{ matrix.arch }}.lgx
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libp2p_module-linux-${{ matrix.arch }}
+          path: libp2p_module-linux-${{ matrix.arch }}.lgx

@@ -11,6 +11,10 @@
 # source build for arm64; DEPS_TAG=deps-v1 still fetches it.
 # deps-v3 (2026-10-23): the same, with logging compiled at INFO; deps-v2 logged
 # at trace whatever a node asked. Built by the deps workflow on native runners.
+# deps-v4 (2026-11-30): logos-delivery v0.41.0, the new C ABI (ADR-071).
+# deps-v5 (2026-12-03): v0.41.0 with the RLN reply copied by malloc, so a reply
+# from a thread Nim did not create no longer crashes (patch 0002, upstream
+# logos-delivery#4903).
 #
 #   make deps-release
 set -euo pipefail
@@ -18,7 +22,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 REPO=${REPO:-vpavlin/shrooms}
-TAG=${DEPS_TAG:-deps-v4}
+TAG=${DEPS_TAG:-deps-v5}
 # Which prebuilt to fetch. Both architectures are published as release assets, so
 # this is the only thing that differs between them — the amd64 image, the tests and
 # the end-to-end jobs all take this path, and arm64 does now too.

@@ -352,3 +352,58 @@ func TestASealedCageReachesOnlyItsOwnProvider(t *testing.T) {
 		}
 	}
 }
+
+// A login about to run out that auth status leaves as it was is renewed by
+// the smallest real request (bosgame-ab27, 2026-12-18: Claude Code 2.1.348's
+// auth status renews nothing).
+func TestARunOutLoginIsRenewedByARequest(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o700)
+	cred := filepath.Join(home, ".claude", ".credentials.json")
+	os.WriteFile(cred, []byte(fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"old","refreshToken":"r","expiresAt":%d}}`, time.Now().Add(-time.Hour).UnixMilli())), 0o600)
+	fake := filepath.Join(t.TempDir(), "claude")
+	os.WriteFile(fake, []byte(fmt.Sprintf(`#!/bin/sh
+[ "$1" = "-p" ] && printf '{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"r2","expiresAt":%d}}' > %q
+exit 0
+`, time.Now().Add(8*time.Hour).UnixMilli(), cred)), 0o755)
+	m := newTestManager(t, t.TempDir())
+	m.mu.Lock()
+	if m.bins == nil {
+		m.bins = map[string]string{}
+	}
+	m.bins["claude"] = fake
+	m.mu.Unlock()
+	if tok, err := m.claudeLogin(); err != nil || tok != "renewed" {
+		t.Fatalf("%q %v", tok, err)
+	}
+}
+
+// A sealed pi session reaches the provider its model names, and no other.
+func TestASealedPiReachesOnlyItsModelsProvider(t *testing.T) {
+	t.Setenv("VENICE_API_KEY", "sk-venice")
+	t.Setenv("OPENAI_API_KEY", "sk-openai")
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "{}") }))
+	defer up.Close()
+	m := newTestManager(t, t.TempDir())
+	m.upstreamBase = func(string) string { return up.URL }
+	s := &Session{cage: &Cage{Sealed: true}, harness: Pi{}, modelSet: "venice/deepseek-v4-1-flash-1214"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/llm/{upstream}/{path...}", m.gateway(s))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for path, want := range map[string]int{
+		"/llm/venice/chat/completions":    http.StatusOK,
+		"/llm/openai/v1/chat/completions": http.StatusForbidden,
+		"/llm/anthropic/v1/messages":      http.StatusForbidden,
+	} {
+		resp, err := http.Post(srv.URL+path, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%s: %d, want %d", path, resp.StatusCode, want)
+		}
+	}
+}

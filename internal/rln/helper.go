@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -68,7 +69,26 @@ type Logosctl struct {
 	SessionDir string // LOGOSCTL_CONFIG_DIR of the session
 	Registry   string // CAIP-10, logos:<network>:<config account>
 	Identifier string // the application scope, 64 hex
+	// UpScript, when set, brings the session's RLN back: loads the modules,
+	// unlocks the keystore, starts rln_module. It runs when a call finds no
+	// session or no rln_module, then the call is tried once more. A session
+	// loads no module by itself, so after a reboot (scribe, 2026-12-03 03:30)
+	// every request failed until someone loaded them by hand, and the
+	// daemon's messages, held for proofs, stopped reaching Edge peers.
+	UpScript string
+
+	healMu   sync.Mutex
+	lastHeal time.Time
 }
+
+// healEvery bounds how often UpScript runs: a session that stays broken gets
+// one attempt per interval, not one per request.
+const healEvery = 30 * time.Second
+
+// sessionDown is a call that never reached rln_module.
+type sessionDown struct{ code, msg string }
+
+func (e *sessionDown) Error() string { return "logosctl: " + e.code + ": " + e.msg }
 
 // Answer runs one call. Every argument is passed as str:…, because logosctl
 // turns a numeric argument into an integer, and rln_module's methods take
@@ -89,12 +109,38 @@ func (l *Logosctl) Answer(ctx context.Context, req Request) (string, error) {
 	default:
 		return failure(req.Op, classPermanent, "rln_helper_op", "unknown op "+strconv.Quote(req.Op)), nil
 	}
+	reply, err := l.call(ctx, req.Op, args)
+	var down *sessionDown
+	if errors.As(err, &down) && l.heal(ctx) {
+		reply, err = l.call(ctx, req.Op, args)
+	}
+	return reply, err
+}
+
+func (l *Logosctl) call(ctx context.Context, op string, args []string) (string, error) {
 	cmd := exec.CommandContext(ctx, l.Bin, args...)
 	cmd.Env = append(os.Environ(), "LOGOSCTL_CONFIG_DIR="+l.SessionDir)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	runErr := cmd.Run()
-	return replyFrom(req.Op, out.Bytes(), runErr, stderr.String())
+	return replyFrom(op, out.Bytes(), runErr, stderr.String())
+}
+
+// heal runs UpScript, at most once per healEvery; true if it ran and
+// succeeded, so the caller tries again.
+func (l *Logosctl) heal(ctx context.Context) bool {
+	if l.UpScript == "" {
+		return false
+	}
+	l.healMu.Lock()
+	defer l.healMu.Unlock()
+	if time.Since(l.lastHeal) < healEvery {
+		return false
+	}
+	l.lastHeal = time.Now()
+	cmd := exec.CommandContext(ctx, l.UpScript)
+	cmd.Env = append(os.Environ(), "LOGOSCTL_CONFIG_DIR="+l.SessionDir)
+	return cmd.Run() == nil
 }
 
 func str(s string) string { return "str:" + s }
@@ -120,6 +166,10 @@ func replyFrom(op string, out []byte, runErr error, stderr string) (string, erro
 		return "", fmt.Errorf("logosctl printed no reply: %v", err)
 	}
 	if r.Status != "ok" {
+		switch r.Code {
+		case "NO_DAEMON", "MODULE_NOT_LOADED":
+			return "", &sessionDown{r.Code, r.Message}
+		}
 		return "", fmt.Errorf("logosctl: %s: %s", r.Code, r.Message)
 	}
 	// Membership state is a string holding JSON; the envelope methods come

@@ -163,6 +163,17 @@ func TestAPiErrorIsShown(t *testing.T) {
 	waitFor(t, s, 0, func(e Event) bool { return assistantText(e) == "error: connection refused" })
 }
 
+// pi says it gave up retrying after the turn has ended: the session shows it
+// and stays idle.
+func TestAPiThatGaveUpRetryingIsIdle(t *testing.T) {
+	_, s := newPiSession(t)
+	s.Send("give up", "")
+	waitFor(t, s, 0, func(e Event) bool { return assistantText(e) == "gave up retrying: 502 not answering" })
+	if in := s.Info(); in.State != Idle {
+		t.Errorf("state %q after the turn ended", in.State)
+	}
+}
+
 // A turn that runs out of output while still thinking, with no answer, says
 // so and ends as failed, rather than as a success with nothing to show.
 func TestAPiTurnOutOfOutputSaysSo(t *testing.T) {
@@ -177,6 +188,31 @@ func TestAPiTurnOutOfOutputSaysSo(t *testing.T) {
 	})
 	if in := s.Info(); !strings.Contains(in.Preview, "used all its output") {
 		t.Errorf("the session list does not say it: %q", in.Preview)
+	}
+}
+
+// A turn that ran out of output before it answered is continued by itself,
+// once the turn has ended, and the continuation is answered (bosgame-ab27,
+// 2026-12-20: Qwen4 thought through 65536 tokens and the owner had to send it
+// again by hand).
+func TestARunOutTurnContinuesByItself(t *testing.T) {
+	_, s := newPiSession(t)
+	s.Send("ramble", "")
+	cont := waitFor(t, s, 0, func(e Event) bool { return e.Kind == "message" && e.By == "auto-continue" })
+	if !strings.Contains(string(cont.Data), "used all its output while thinking") {
+		t.Fatalf("the continuation: %s", cont.Data)
+	}
+	waitFor(t, s, cont.Seq, func(e Event) bool { return strings.HasPrefix(assistantText(e), "echo: [shrooms: your last turn") })
+	n := 0
+	s.mu.Lock()
+	for _, e := range s.events {
+		if e.Kind == "message" && e.By == "auto-continue" {
+			n++
+		}
+	}
+	s.mu.Unlock()
+	if n != 1 {
+		t.Errorf("continued %d times for one turn that ran out", n)
 	}
 }
 
@@ -460,17 +496,68 @@ func TestAPiConversationFromElsewhereIsContinued(t *testing.T) {
 	waitFor(t, s, 0, isResult)
 }
 
-// A message is always queued as a follow-up, so it is never refused: pi can
-// be working while no turn is known to run here — retrying a 429 after the
-// failed attempt's agent_end — and an idle pi starts a follow-up at once.
+// A message always says how to be taken while pi works, so it is never
+// refused: pi can be working while no turn is known to run here (retrying a
+// 429 after the failed attempt's agent_end), and an idle pi starts it at
+// once either way. Steering by default; following up when the session queues
+// (ADR-097).
 func TestAPiMessageIsNeverRefusedAsBusy(t *testing.T) {
 	c := Pi{}.Codec(StartOptions{})
 	c.Decode(json.RawMessage(`{"type":"agent_start"}`))
 	c.Decode(json.RawMessage(`{"type":"agent_end","messages":[]}`))
-	for _, cmd := range c.Turn("there should be api docs in the repo") {
-		if m := cmd.(map[string]any); m["streamingBehavior"] != "followUp" {
-			t.Fatalf("sent as %v", m)
+	how := func() any {
+		return c.Turn("there should be api docs in the repo")[0].(map[string]any)["streamingBehavior"]
+	}
+	if got := how(); got != "steer" {
+		t.Fatalf("by default: %v", got)
+	}
+	c.(steerable).SetSteer(false)
+	if got := how(); got != "followUp" {
+		t.Fatalf("queued: %v", got)
+	}
+}
+
+// What a message sent while a session works does is the owner's choice per
+// session, kept across restarts, and offered only where the harness steers.
+func TestWhileWorkingIsASessionSetting(t *testing.T) {
+	dir := t.TempDir()
+	m := newTestManager(t, dir)
+	m.Register(Pi{}, "/usr/bin/pi")
+	if _, err := m.CreateWith("p", t.TempDir(), "pi"); err != nil {
+		t.Fatal(err)
+	}
+	m.Create("c", t.TempDir())
+	srv := localServer(Handler(slog.New(slog.DiscardHandler), m, nil))
+	t.Cleanup(srv.Close)
+	set := func(name, how string) int {
+		resp, err := http.Post(srv.URL+"/v1/sessions/"+name+"/settings", "application/json", strings.NewReader(`{"while_working":"`+how+`"}`))
+		if err != nil {
+			t.Fatal(err)
 		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	p, _ := m.Get("p")
+	if in := p.Info(); in.WhileWorking != "steer" || !in.Caps.Steer {
+		t.Fatalf("a pi session by default: %q %+v", in.WhileWorking, in.Caps)
+	}
+	if code := set("p", "queue"); code != http.StatusOK {
+		t.Fatalf("set queue: %d", code)
+	}
+	if code := set("p", "sideways"); code != http.StatusBadRequest {
+		t.Errorf("a word that is neither: %d", code)
+	}
+	if code := set("c", "queue"); code != http.StatusBadRequest {
+		t.Errorf("a Claude Code session took it: %d", code)
+	}
+	c, _ := m.Get("c")
+	if in := c.Info(); in.WhileWorking != "" {
+		t.Errorf("a harness that cannot steer says %q", in.WhileWorking)
+	}
+	m2 := newTestManager(t, dir)
+	m2.Register(Pi{}, "/usr/bin/pi")
+	if p2, ok := m2.Get("p"); !ok || p2.Info().WhileWorking != "queue" {
+		t.Errorf("after a restart: %+v", p2)
 	}
 }
 

@@ -156,7 +156,10 @@ func (r Routine) event() (CalEvent, error) {
 func (m *Manager) calendarOf(s *Session) (SessionCalendar, error) {
 	sc := m.Schedules
 	if sc == nil || sc.Cal == nil {
-		return SessionCalendar{}, errors.New("this machine runs no schedules (no Scala here)")
+		return SessionCalendar{}, errors.New("this machine runs no schedules")
+	}
+	if sc.Local {
+		return SessionCalendar{Calendar: s.Name(), Self: localSelf(s.Name())}, nil
 	}
 	cal, ok := sc.Sessions[s.Name()]
 	if !ok {
@@ -165,25 +168,64 @@ func (m *Manager) calendarOf(s *Session) (SessionCalendar, error) {
 	return cal, nil
 }
 
+// RoutineView is a routine as the apps show it: when it runs next, and what
+// its last runs did.
+type RoutineView struct {
+	CalEvent
+	Next *time.Time  `json:"next,omitempty"`
+	Runs []RunRecord `json:"runs,omitempty"` // newest last; only where the agent keeps them (ADR-099)
+	// ChecksOff: its checks do not run, as the session wrote them outside a
+	// cage; the owner saving the routine lets them.
+	ChecksOff bool `json:"checks_off,omitempty"`
+}
+
 // ScheduleList is a session's routines, and why they do not run, if they do not.
-func (m *Manager) ScheduleList(s *Session) ([]CalEvent, string, error) {
+func (m *Manager) ScheduleList(s *Session) ([]RoutineView, string, error) {
 	cal, err := m.calendarOf(s)
 	if err != nil {
 		return nil, "", err
 	}
-	st, err := m.Schedules.Cal.State(cal.Calendar)
+	sc := m.Schedules
+	st, err := sc.Cal.State(cal.Calendar)
 	if err != nil {
 		return nil, "", err
 	}
 	paused := ""
-	if why := m.Schedules.runnable(st, cal.Self); why != nil {
+	if why := sc.runnable(st, cal.Self); why != nil {
 		paused = why.Error()
 	}
-	return st.Events, paused, nil
+	now := time.Now()
+	next := map[string]time.Time{}
+	if occs, err := sc.Cal.Due(cal.Calendar, now, now.AddDate(1, 0, 1), sc.TZ); err == nil {
+		for _, o := range occs {
+			if _, had := next[o.EventID]; !had {
+				next[o.EventID] = o.At
+			}
+		}
+	}
+	runs, _ := sc.Cal.(interface {
+		Runs(cal, eventID string) []RunRecord
+	})
+	caged := s.Info().Cage != nil
+	out := make([]RoutineView, 0, len(st.Events))
+	for _, e := range st.Events {
+		v := RoutineView{CalEvent: e, ChecksOff: e.text("checks") != "" && !caged && e.Author != sc.Owner}
+		if t, ok := next[e.ID]; ok {
+			v.Next = &t
+		}
+		if runs != nil {
+			v.Runs = runs.Runs(cal.Calendar, e.ID)
+		}
+		out = append(out, v)
+	}
+	return out, paused, nil
 }
 
-// ScheduleSet adds a routine to a session's calendar, or changes one.
-func (m *Manager) ScheduleSet(s *Session, r Routine) (string, error) {
+// ScheduleSet adds a routine to a session's calendar, or changes one. bySession
+// is the session's own schedule tool; otherwise its owner wrote it (the apps).
+// In Scala the change is signed as the session either way, which can tell them
+// apart no further than this agent can (ADR-099).
+func (m *Manager) ScheduleSet(s *Session, r Routine, bySession bool) (string, error) {
 	cal, err := m.calendarOf(s)
 	if err != nil {
 		return "", err
@@ -191,6 +233,10 @@ func (m *Manager) ScheduleSet(s *Session, r Routine) (string, error) {
 	e, err := r.event()
 	if err != nil {
 		return "", err
+	}
+	e.Author = m.Schedules.Owner
+	if bySession {
+		e.Author = cal.Self
 	}
 	return m.Schedules.Cal.Put(cal.Calendar, e)
 }
@@ -222,6 +268,9 @@ type Schedules struct {
 	MaxCostPerDay  float64
 	// QuietFrom and QuietTo are hours (0–23) when nothing runs; equal for none.
 	QuietFrom, QuietTo int
+	// Local: no Scala; every session has a calendar the agent keeps itself
+	// (schedulelocal.go, ADR-099), and Sessions is not used.
+	Local bool
 }
 
 // SessionCalendar is a session's calendar and its own address in it.
@@ -347,8 +396,14 @@ func (m *Manager) ScheduleTick(now time.Time) {
 		return
 	}
 	names := make([]string, 0, len(sc.Sessions))
-	for n := range sc.Sessions {
-		names = append(names, n)
+	if sc.Local {
+		for _, in := range m.List() {
+			names = append(names, in.Name)
+		}
+	} else {
+		for n := range sc.Sessions {
+			names = append(names, n)
+		}
 	}
 	sort.Strings(names)
 	for _, name := range names {
@@ -356,12 +411,18 @@ func (m *Manager) ScheduleTick(now time.Time) {
 		if !ok {
 			continue
 		}
-		m.scheduleSession(s, sc.Sessions[name], now)
+		cal, err := m.calendarOf(s)
+		if err != nil {
+			continue
+		}
+		m.scheduleSession(s, cal, now)
 	}
 }
 
 func (m *Manager) scheduleSession(s *Session, cal SessionCalendar, now time.Time) {
 	sc := m.Schedules
+	m.schedMu.Lock()
+	defer m.schedMu.Unlock()
 	st := m.loadSchedule(s.Name())
 	defer m.saveSchedule(s.Name(), st)
 	state, err := sc.Cal.State(cal.Calendar)
@@ -432,12 +493,20 @@ func (m *Manager) scheduleSession(s *Session, cal SessionCalendar, now time.Time
 // runRoutine runs one occurrence: its checks, and the model if they saw
 // something new or it has none.
 func (m *Manager) runRoutine(s *Session, sc *Schedules, st *scheduleState, e CalEvent, now time.Time) RunRecord {
+	return m.runRoutineAs(s, sc, st, e, now, false)
+}
+
+// runRoutineAs runs one; asked is the owner's "run now": it wakes the session
+// even when the checks saw nothing new, outside quiet hours and past the day's
+// caps, as he asked for it. Who wrote the checks still decides whether they
+// run.
+func (m *Manager) runRoutineAs(s *Session, sc *Schedules, st *scheduleState, e CalEvent, now time.Time, asked bool) RunRecord {
 	rec := RunRecord{Ran: now, Changed: true}
 	day := now.Format("2006-01-02")
 	if st.Day != day {
 		st.Day, st.Wakes = day, 0
 	}
-	if sc.quiet(now) {
+	if sc.quiet(now) && !asked {
 		rec.Result = "quiet hours: not run"
 		return rec
 	}
@@ -466,7 +535,7 @@ func (m *Manager) runRoutine(s *Session, sc *Schedules, st *scheduleState, e Cal
 		}
 		h := sha256.Sum256([]byte(out))
 		sum := hex.EncodeToString(h[:])
-		if st.Outputs[e.ID] == sum {
+		if st.Outputs[e.ID] == sum && !asked {
 			rec.Changed = false
 			rec.Result = "checks ran: nothing changed"
 			return rec
@@ -479,17 +548,17 @@ func (m *Manager) runRoutine(s *Session, sc *Schedules, st *scheduleState, e Cal
 		rec.Result = "nothing to ask: no prompt"
 		return rec
 	}
-	if sc.MaxWakesPerDay > 0 && st.Wakes >= sc.MaxWakesPerDay {
+	if sc.MaxWakesPerDay > 0 && st.Wakes >= sc.MaxWakesPerDay && !asked {
 		rec.Result = fmt.Sprintf("not woken: %d runs today already", st.Wakes)
 		return rec
 	}
-	if limit := sc.MaxCostPerDay; limit > 0 {
+	if limit := sc.MaxCostPerDay; limit > 0 && !asked {
 		if spent := m.costToday(s.Name(), day); spent >= limit {
 			rec.Result = fmt.Sprintf("not woken: $%.2f spent today, the limit is $%.2f", spent, limit)
 			return rec
 		}
 	}
-	if c := e.number("maxCost"); c > 0 {
+	if c := e.number("maxCost"); c > 0 && !asked {
 		if spent := m.costToday(s.Name(), day); spent >= c {
 			rec.Result = fmt.Sprintf("not woken: $%.2f spent today, this routine's limit is $%.2f", spent, c)
 			return rec
@@ -503,9 +572,19 @@ func (m *Manager) runRoutine(s *Session, sc *Schedules, st *scheduleState, e Cal
 		if len(diff) > 6000 {
 			diff = diff[:6000] + "\n…(cut)"
 		}
-		text += "\n\nIts checks found this, which differs from last time:\n```\n" + diff + "\n```"
+		if asked {
+			text += "\n\nRun now, at your owner's asking. Its checks found this:\n```\n" + diff + "\n```"
+		} else {
+			text += "\n\nIts checks found this, which differs from last time:\n```\n" + diff + "\n```"
+		}
 	}
-	if _, err := s.SendID(text, "schedule", "sched-"+e.ID+"-"+now.UTC().Format("20060102T1504")); err != nil {
+	// A run's id is its routine and minute, so a tick seen twice sends it
+	// once; "run now" is asked for each time, to the second.
+	msgID := "sched-" + e.ID + "-" + now.UTC().Format("20060102T1504")
+	if asked {
+		msgID = "sched-" + e.ID + "-now-" + now.UTC().Format("20060102T150405.000")
+	}
+	if _, err := s.SendID(text, "schedule", msgID); err != nil {
 		rec.Result = "could not wake it: " + err.Error()
 		return rec
 	}
@@ -608,6 +687,40 @@ func LoadSchedules(path string, env []string) (*Schedules, error) {
 		"QT_QPA_PLATFORM=offscreen")
 	return &Schedules{Cal: &ScalaCtl{Bin: bin, Env: keep}, Owner: c.Owner, TZ: c.TZ, Sessions: c.Sessions,
 		MaxWakesPerDay: c.MaxWakesPerDay, MaxCostPerDay: c.MaxCostPerDay, QuietFrom: c.QuietFrom, QuietTo: c.QuietTo}, nil
+}
+
+// ScheduleRunNow runs one of a session's routines now, at its owner's asking
+// (ADR-099), and writes the run back as any other.
+func (m *Manager) ScheduleRunNow(s *Session, id string) (RunRecord, error) {
+	cal, err := m.calendarOf(s)
+	if err != nil {
+		return RunRecord{}, err
+	}
+	sc := m.Schedules
+	state, err := sc.Cal.State(cal.Calendar)
+	if err != nil {
+		return RunRecord{}, err
+	}
+	if why := sc.runnable(state, cal.Self); why != nil {
+		return RunRecord{}, fmt.Errorf("nothing in its schedule runs: %w", why)
+	}
+	for _, e := range state.Events {
+		if e.ID != id {
+			continue
+		}
+		m.schedMu.Lock()
+		st := m.loadSchedule(s.Name())
+		now := time.Now()
+		rec := m.runRoutineAs(s, sc, st, e, now, true)
+		rec.Occ = now
+		m.saveSchedule(s.Name(), st)
+		m.schedMu.Unlock()
+		if err := sc.Cal.PostRun(cal.Calendar, e.ID, rec); err != nil {
+			m.log.Warn("schedule: a run could not be written back", "session", s.Name(), "err", err)
+		}
+		return rec, nil
+	}
+	return RunRecord{}, fmt.Errorf("no routine %q", id)
 }
 
 // RunSchedules ticks every minute until ctx ends.

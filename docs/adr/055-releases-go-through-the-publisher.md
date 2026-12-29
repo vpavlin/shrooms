@@ -1,7 +1,8 @@
 # 055. Releases go through the publisher, and public ones wait for the owner
 
 **Status:** accepted 2026-10-08, in use since — every Shrooms and Shrooms
-Agents release from 0.41.0 on. The publisher's own rules live with it, on
+Agents release from 0.41.0 on. Amended 2026-12-03: the Basecamp package also
+carries darwin-arm64, merged by CI. The publisher's own rules live with it, on
 jimmy-crib; this records what this repository does about them.
 
 ## Context
@@ -38,9 +39,15 @@ publishes, reads back what is actually served, and answers with the URLs.
   signed by another key, and for shrooms the way past that loses the phone's
   mesh identity.
 - **Basecamp packages are multi-arch**: one `.lgx` per module carrying
-  linux-amd64 and linux-arm64 (`lgx merge` of the two portable builds), since
-  an arm64 tablet runs Basecamp. The view and its core go together: a view
-  without the core it expects fails as buttons that do nothing.
+  linux-amd64, linux-arm64 and darwin-arm64 (`lgx merge` of the three portable
+  builds), since an arm64 tablet and an Apple Silicon Mac both run Basecamp.
+  The view and its core go together: a view without the core it expects fails
+  as buttons that do nothing. `.github/workflows/basecamp-packages.yml` builds
+  the three and merges them. linux-amd64 is the base, and the merge refuses a
+  package whose linux-amd64 bytes differ from that build. `make
+  basecamp-publish` publishes the merged package from the commit already
+  pushed. A package built on the machine that runs make only contains that
+  machine's architecture.
 - **The agent binary is not a release of the app.** It ships in its own image,
   `ghcr.io/vpavlin/shrooms-agent` (amd64 and arm64), pushed by CI after the
   tests, not by hand. It is not a layer of the shrooms image: nodes follow
@@ -54,8 +61,10 @@ publishes, reads back what is actually served, and answers with the URLs.
 - A release with several public publishes needs several approvals.
 - The Agents APK is signed v1 as well as v2, because the publisher's check
   verifies at `--min-sdk-version 19`, which demands v1.
-- `make basecamp-publish` and the direct scripts remain, as the way when the
-  publisher cannot do it, and a release made that way says so.
+- `make basecamp-publish` remains the way when the publisher cannot do it. It
+  publishes the package CI merged for linux-amd64, linux-arm64 and
+  darwin-arm64, and a release made that way says so. The direct scripts remain
+  beside it.
 - The publisher's checks, targets and approval flow are not in this
   repository. A change there changes how releases are made here, without a
   commit here.

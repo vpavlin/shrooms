@@ -55,11 +55,15 @@ the session's process is inside. A session gets a "cage" setting, chosen in
   in the environment. pi: its settings mounted, a local model reached over
   the network as now.
 - **Network.** Podman's default rootless network reaches the internet and,
-  through the host's routes, the mesh — unlimited by default. An allow-list
+  through the host's routes, the LAN and the mesh — unlimited by default,
+  except the agent port (7387) on every address. On the LAN that includes the
+  router and anything the machine itself serves on its LAN address; what the
+  machine serves on its loopback only stays out of reach (tested on
+  bosgame-ab27, 2026-12-17). A sealed cage refuses all of it (ADR-045). An allow-list
   (the model's API and what else you name) comes later as a choice per
   session, through an egress proxy the container is pointed at.
 - **What it does not stop:** a session can still spend tokens, reach the
-  internet and the mesh, and do anything inside its project. It cannot read
+  internet, the LAN and the mesh, and do anything inside its project. It cannot read
   the rest of the machine, take it over, or keep anything once deleted.
 
 ## As built (2026-10-08)

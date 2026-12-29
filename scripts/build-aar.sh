@@ -29,7 +29,7 @@ done
 MOBILE_VER=$(awk '/golang.org\/x\/mobile v/ {print $2; exit}' mobile/go.mod)
 [ -n "$MOBILE_VER" ] || { echo "no golang.org/x/mobile version in mobile/go.mod"; exit 1; }
 
-echo "==> binding (container: JDK + Go 1.26.11 + gomobile $MOBILE_VER)"
+echo "==> binding (container: JDK + Go 1.26.12 + gomobile $MOBILE_VER)"
 # A persistent module cache, because this container is --rm and without one
 # every build re-downloads x/mobile, x/tools, x/mod and x/sync and recompiles
 # gomobile from source. That was minutes of every build and every publish, paid
@@ -46,7 +46,7 @@ docker run --rm \
     -v "$PWD:/src" -v "$SDK:/sdk:ro" -w /src/mobile \
     -e ANDROID_HOME=/sdk -e ANDROID_NDK_HOME="/sdk/ndk/$NDK_VER" \
     -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
-    golang:1.26.11 bash -euc '
+    golang:1.26.12 bash -euc '
         apt-get update -qq && apt-get install -y -qq default-jdk-headless >/dev/null 2>&1
         go install golang.org/x/mobile/cmd/gomobile@'"$MOBILE_VER"' golang.org/x/mobile/cmd/gobind@'"$MOBILE_VER"'
 
@@ -108,7 +108,9 @@ unzip -l "$OUT" | grep -E '\.so|classes\.jar' | awk '{printf "    %-40s %8.1f MB
 # A missing dependency here is a runtime crash on a phone, a long way from here.
 for abi in arm64-v8a x86_64; do
     for lib in libgojni.so liblogosdelivery.so librln.so; do
-        unzip -l "$OUT" | grep -q "jni/$abi/$lib" || { echo "MISSING jni/$abi/$lib"; exit 1; }
+        # Not grep -q: it exits at the first match, unzip dies of SIGPIPE, and
+        # pipefail reports a library that is there as missing.
+        unzip -l "$OUT" | grep "jni/$abi/$lib" >/dev/null || { echo "MISSING jni/$abi/$lib"; exit 1; }
     done
 done
 echo "    libgojni, liblogosdelivery and librln present for arm64-v8a and x86_64"

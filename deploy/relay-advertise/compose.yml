@@ -1,0 +1,31 @@
+# A public blind relay that devices can find (ADR-090): the relay, and the
+# advertiser beside it. See README.md here.
+#
+#   PUBLIC_IP=203.0.113.10 docker compose up -d
+#
+# Host networking for both: the relay's UDP port and the advertiser's libp2p
+# port have to be the public ones, unmapped, and the advertiser probes the
+# relay at the public address the way a device would.
+services:
+  relay:
+    image: ghcr.io/vpavlin/shrooms-relay:latest
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      SHROOMS_RELAY_PORT: "${RELAY_PORT:-51820}"
+      # A relay that advertises is open to anyone; these keep one host or one
+      # stranger from taking all of it. 0 is unlimited.
+      SHROOMS_RELAY_PEER_BYTES_PER_SECOND: "${PEER_BYTES_PER_SECOND:-2000000}"
+
+  advertise:
+    image: ghcr.io/vpavlin/shrooms-relay-advertise:latest
+    network_mode: host
+    restart: unless-stopped
+    depends_on: [relay]
+    environment:
+      SHROOMS_RELAY_PUBLIC: "${PUBLIC_IP:?set PUBLIC_IP to this host's public address}:${RELAY_PORT:-51820}"
+      SHROOMS_ADVERTISE_LIBP2P_PORT: "${LIBP2P_PORT:-9102}"
+      # Loopback only: the numbers are for the operator, not the internet.
+      SHROOMS_ADVERTISE_STATUS: "127.0.0.1:${STATUS_PORT:-9103}"
+    tmpfs:
+      - /tmp

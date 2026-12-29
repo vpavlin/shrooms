@@ -86,14 +86,14 @@ func senderList(list []string) ([]string, error) {
 
 // SubmitHeld records a task from a caged sender the session does not take
 // tasks from yet: kept, not started, until the owner decides.
-func (m *Manager) SubmitHeld(s *Session, messageID, from, sender, text, title string, refs []string) (Task, error) {
+func (m *Manager) SubmitHeld(s *Session, messageID, from, sender, text, title string, refs []string, link TurnContext) (Task, error) {
 	id := s.Name() + ":" + messageID
 	if t, ok := m.tasks.get(id); ok {
 		return t, nil
 	}
 	now := time.Now()
 	t := &Task{ID: id, Session: s.Name(), MessageID: messageID, From: from, Request: text, Title: title, Refs: refs,
-		Created: now, Updated: now, State: taskAuthRequired, CagedFrom: sender,
+		Goal: link.Goal, Parent: link.Parent, Created: now, Updated: now, State: taskAuthRequired, CagedFrom: sender,
 		Summary: "held until the owner allows tasks from " + sender + " (a caged agent)"}
 	m.tasks.mu.Lock()
 	m.tasks.tasks[id] = t

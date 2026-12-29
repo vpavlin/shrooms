@@ -7,6 +7,9 @@ schedule tool and the Scala client are built against Scala 0.12.5; the mesh
 bearer is not. Decides what `docs/agents-calendar.md`
 (2026-10-05) left open.
 
+**Amended by ADR-099 (2026-12-21):** Scala is optional. Without it, the agent
+keeps each session's routines itself and the same runner runs them.
+
 ## Context
 
 The owner wants agents to do things on a schedule. Examples:

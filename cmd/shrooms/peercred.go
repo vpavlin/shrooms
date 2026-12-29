@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"syscall"
 )
 
 // Who may do what over the control socket (ADR-025).
@@ -33,11 +32,16 @@ import (
 // socket alone rewrite who belongs: installing a credential for this device,
 // and anything else that decides membership without a signature to check.
 //
-// SO_PEERCRED is what decides the second tier, because it is set by the kernel
-// at connect time and cannot be forged by the caller — worth more than
-// anything in the request.
+// Kernel peer credentials (SO_PEERCRED on Linux, LOCAL_PEERCRED on macOS)
+// decide the second tier, because they are set by the kernel at connect time
+// and cannot be forged by the caller — worth more than anything in the request.
 
 type peerCredKey struct{}
+
+// peerCred holds the kernel-verified identity of a local unix socket peer.
+type peerCred struct {
+	Uid uint32
+}
 
 // withPeerCred stashes the connecting process's credentials on the context.
 // Used as http.Server.ConnContext, which is the only place a handler can still
@@ -51,9 +55,9 @@ func withPeerCred(ctx context.Context, c net.Conn) context.Context {
 	if err != nil {
 		return ctx
 	}
-	var cred *syscall.Ucred
+	var cred *peerCred
 	_ = raw.Control(func(fd uintptr) {
-		cred, _ = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+		cred, _ = readPeerCred(int(fd))
 	})
 	if cred == nil {
 		return ctx
@@ -74,7 +78,7 @@ func withPeerCred(ctx context.Context, c net.Conn) context.Context {
 // reconfigure the tunnel.
 func requireRoot(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		cred, _ := r.Context().Value(peerCredKey{}).(*syscall.Ucred)
+		cred, _ := r.Context().Value(peerCredKey{}).(*peerCred)
 		if cred == nil {
 			http.Error(w, "cannot determine who is calling", http.StatusForbidden)
 			return
@@ -99,7 +103,7 @@ func requireRoot(h http.HandlerFunc) http.HandlerFunc {
 // /invite/reply, which is root by default and reachable from the socket group
 // only when what it carries proves the admin approved it (ADR-033).
 func callerIsRoot(r *http.Request) bool {
-	cred, _ := r.Context().Value(peerCredKey{}).(*syscall.Ucred)
+	cred, _ := r.Context().Value(peerCredKey{}).(*peerCred)
 	return cred != nil && (cred.Uid == 0 || cred.Uid == uint32(os.Getuid()))
 }
 
@@ -115,7 +119,7 @@ func callerIsRoot(r *http.Request) bool {
 // syntax where the truthful one is about identity.
 func requireIdentified(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := r.Context().Value(peerCredKey{}).(*syscall.Ucred); !ok {
+		if _, ok := r.Context().Value(peerCredKey{}).(*peerCred); !ok {
 			http.Error(w, "cannot determine who is calling", http.StatusForbidden)
 			return
 		}

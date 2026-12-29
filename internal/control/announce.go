@@ -128,6 +128,17 @@ type Announce struct {
 	// addresses are consumed when the delivery node is constructed and there is
 	// no way to add one to a running node.
 	Boot string `json:"boot,omitempty"`
+
+	// BlindRelays are public blind relays this device found through service
+	// discovery and verified (ADR-090), as ip:port. The first is the relay it
+	// is reachable through: a peer without a direct path registers there too
+	// and tunnels to this device's handle on it. The rest, at most two, are
+	// candidates the rest of the mesh may use, so one lucky lookup serves
+	// everyone, including a phone that cannot look up at all.
+	//
+	// Only discovered relays travel here. Configured and advised ones are on a
+	// list every member already shares, and member relays announce themselves.
+	BlindRelays []string `json:"brelays,omitempty"`
 }
 
 // compactMarker introduces the compact envelope framing.

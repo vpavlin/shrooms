@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"net/netip"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -51,6 +52,10 @@ type PeerInfo struct {
 
 	// Relay reports that this peer will forward for others.
 	Relay bool
+
+	// BlindRelays are the discovered relays the peer named (ADR-090): the
+	// first is where it can be reached, the rest are candidates.
+	BlindRelays []netip.AddrPort
 }
 
 // Online reports whether the peer has announced recently.
@@ -100,14 +105,15 @@ func (r *Roster) Apply(a *control.Announce, now time.Time) (PeerInfo, bool) {
 	copy(wg[:], a.WGPub)
 
 	p := PeerInfo{
-		DevicePub: append(ed25519.PublicKey(nil), a.DevicePub...),
-		WGPub:     wg,
-		Name:      a.Name,
-		Overlay:   identity.OverlayAddr(r.nk, a.DevicePub),
-		Endpoints: append([]string(nil), a.Endpoints...),
-		Seq:       a.Seq,
-		LastSeen:  now,
-		Relay:     a.Relay,
+		DevicePub:   append(ed25519.PublicKey(nil), a.DevicePub...),
+		WGPub:       wg,
+		Name:        a.Name,
+		Overlay:     identity.OverlayAddr(r.nk, a.DevicePub),
+		Endpoints:   append([]string(nil), a.Endpoints...),
+		Seq:         a.Seq,
+		LastSeen:    now,
+		Relay:       a.Relay,
+		BlindRelays: parseBlindRelays(a.BlindRelays),
 	}
 
 	prev, existed := r.peers[id]
@@ -124,7 +130,8 @@ func (r *Roster) Apply(a *control.Announce, now time.Time) (PeerInfo, bool) {
 		prev.WGPub != p.WGPub ||
 		prev.Name != p.Name ||
 		prev.Relay != p.Relay ||
-		!equalStrings(prev.Endpoints, p.Endpoints)
+		!equalStrings(prev.Endpoints, p.Endpoints) ||
+		!slices.Equal(prev.BlindRelays, p.BlindRelays)
 
 	return p, changed
 }
@@ -339,4 +346,37 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// maxNamedRelays bounds what one announce can make us register with or probe:
+// a member could otherwise name a hundred addresses for every peer to try.
+const maxNamedRelays = 3
+
+// parseBlindRelays keeps the named relays that could be public blind relays.
+//
+// The list comes from a member, but the addresses are a stranger's, and a peer
+// registers with the first and probes the rest. So: literal addresses only,
+// globally routable, at most maxNamedRelays. A private or loopback address
+// would aim this device's registrations at its own LAN on a member's say-so.
+func parseBlindRelays(in []string) []netip.AddrPort {
+	var out []netip.AddrPort
+	for _, s := range in {
+		if len(out) == maxNamedRelays {
+			break
+		}
+		ap, err := netip.ParseAddrPort(s)
+		if err != nil || ap.Port() == 0 || !publicAddr(ap.Addr()) || slices.Contains(out, ap) {
+			continue
+		}
+		out = append(out, ap)
+	}
+	return out
+}
+
+// publicAddr reports whether a is a globally routable unicast address.
+func publicAddr(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsGlobalUnicast() && !a.IsPrivate() &&
+		!netip.MustParsePrefix("100.64.0.0/10").Contains(a) &&
+		!netip.MustParsePrefix("198.18.0.0/15").Contains(a)
 }

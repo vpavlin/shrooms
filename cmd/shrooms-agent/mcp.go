@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/vpavlin/shrooms/internal/agent"
 )
 
 const mcpInstructions = "The agents on this shrooms mesh: other machines' coding-agent sessions, " +
@@ -31,7 +33,7 @@ var mcpTools = []map[string]any{
 	{
 		"name": "ask_agent",
 		"description": "Send a message to another agent session (MACHINE/SESSION, from list_agents) and, by default, wait for its reply — " +
-			"up to 10 minutes. It becomes a task, which stays open until the other agent finishes it (done) or needs something " +
+			"up to 45 s; a task still going then is returned with its id, to follow with task_status. It becomes a task, which stays open until the other agent finishes it (done) or needs something " +
 			"(input-required: answer with ask_agent and task set); a busy session queues it. From a cage, a session whose owner has " +
 			"not allowed you holds it (auth-required) until they allow or decline you; nothing to do but wait. With wait false it returns a task id " +
 			"for task_status. When you have what you needed, close it with task_ack.",
@@ -101,11 +103,12 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name": "schedule",
-		"description": "Your own routines, in the calendar you and your owner share (ADR-064): list them, add one, change one, or remove one. " +
+		"description": "Your own routines, which your owner sees and changes in the apps (ADR-099): list them, add one, change one, or remove one. " +
 			"Add a routine only once your owner has agreed to it in conversation; they are told of every change you make. " +
 			"A routine has a title, a start (RFC 3339, e.g. 2026-10-20T08:00:00+02:00), how often (freq daily, weekly, monthly or yearly, " +
 			"and interval: 2 is every other), a prompt you will be sent when it is due, and optional checks: shell commands, one a line, " +
-			"run first without you; you are woken only when what they print changed.",
+			"run first without you; you are woken only when what they print changed, with what they printed. " +
+			"Outside a cage, checks you write run only once your owner has saved the routine in the apps.",
 		"inputSchema": map[string]any{"type": "object", "required": []string{"action"}, "properties": map[string]any{
 			"action":   map[string]any{"type": "string", "enum": []string{"list", "add", "change", "remove"}},
 			"id":       map[string]any{"type": "string", "description": "the routine, for change and remove"},
@@ -116,6 +119,30 @@ var mcpTools = []map[string]any{
 			"prompt":   map[string]any{"type": "string"},
 			"checks":   map[string]any{"type": "string"},
 			"enabled":  map[string]any{"type": "boolean"},
+		}},
+	},
+	{
+		"name": "goal_update",
+		"description": "Say how the owner's goal you are working under is going (ADR-096): one or two lines, when something " +
+			"changed — a step done, a finding, something blocked and on what. The owner reads these instead of your " +
+			"conversation. Your turn says when it runs under a goal; outside one there is nothing to update. With " +
+			"state \"proposed-done\" and a summary, as the goal's lead, you propose it finished; the owner closes it.",
+		"inputSchema": map[string]any{"type": "object", "required": []string{"status"}, "properties": map[string]any{
+			"status":  map[string]any{"type": "string", "description": "What changed, in a line or two"},
+			"goal":    map[string]any{"type": "string", "description": "The goal, MACHINE/SESSION:gID, when it is not the one your turn runs under: the one a task's reply names, or an earlier goal you lead"},
+			"state":   map[string]any{"type": "string", "enum": []string{"proposed-done"}, "description": "Only to propose the goal done"},
+			"summary": map[string]any{"type": "string", "description": "With proposed-done: what was done, for the owner to check"},
+			"waiting": map[string]any{"type": "boolean", "description": "True when the status says what you cannot go on without from the owner (a decision, an answer, access): you are not reminded to go on until the owner writes to you. Not for asking whether to continue: carry on."},
+		}},
+	},
+	{
+		"name": "goal_propose",
+		"description": "Propose that what you are working on is a goal of the owner's (ADR-096): a piece of work that grew out " +
+			"of a conversation and deserves tracking — several agents, several steps. It is shown to the owner, who " +
+			"confirms it or not; once confirmed, your session leads it and the tasks you ask carry it.",
+		"inputSchema": map[string]any{"type": "object", "required": []string{"title"}, "properties": map[string]any{
+			"title": map[string]any{"type": "string", "description": "The goal in a few words"},
+			"why":   map[string]any{"type": "string", "description": "Why it is a piece of work worth tracking"},
 		}},
 	},
 }
@@ -228,6 +255,12 @@ type mcpArgs struct {
 	Task    string `json:"task"`
 	State   string `json:"state"`
 	Summary string `json:"summary"`
+	// goals
+	Status string `json:"status"`
+	Why    string `json:"why"`
+	Goal   string `json:"goal"`
+	// Waiting: a goal_update that says what the owner must give first.
+	Waiting bool `json:"waiting"`
 	// schedule
 	Action   string `json:"action"`
 	ID       string `json:"id"`
@@ -317,6 +350,10 @@ func (c a2aClient) call(tool string, a mcpArgs) (string, error) {
 		return t.String(), nil
 	case "schedule":
 		return c.schedule(a)
+	case "goal_update":
+		return c.goalUpdate(a.Status, a.State, a.Summary, a.Goal, a.Waiting)
+	case "goal_propose":
+		return c.goalPropose(a.Title, a.Why)
 	case "task_update":
 		if a.Task == "" || a.State == "" {
 			return "", fmt.Errorf("task_update needs task and state")
@@ -331,7 +368,7 @@ func (c a2aClient) call(tool string, a mcpArgs) (string, error) {
 }
 
 func mcpMain(args []string) error {
-	sock := "/run/shrooms/shrooms.sock"
+	sock := agent.DefaultDaemonSocket
 	// The agent that starts a session says which daemon and which agent the
 	// tools belong to (--socket, --agent-socket).
 	for i := 0; i+1 < len(args); i += 2 {

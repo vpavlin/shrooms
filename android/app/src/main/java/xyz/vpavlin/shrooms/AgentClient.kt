@@ -28,6 +28,8 @@ data class AgentSession(
     val lastSeq: Long,
     /** When the last event happened, epoch millis; 0 if never. */
     val lastTime: Long = 0,
+    /** The owner's goal its current turn runs under, "" for none (ADR-096). */
+    val goal: String = "",
     val autoApprove: Boolean = false,
     /** Tokens of the model's context the conversation fills, and of how many. */
     val contextUsed: Long = 0,
@@ -56,6 +58,8 @@ data class AgentSession(
     val acceptCagedFrom: List<String> = emptyList(),
     /** Whether other agents may start it on a fresh conversation with a task (ADR-072). */
     val freshByAgents: Boolean = false,
+    /** What a message sent while it works does: "steer" or "queue"; "" where its harness cannot steer (ADR-097). */
+    val whileWorking: String = "",
     /** Tasks from other caged agents, held until the owner allows or declines them. */
     val taskRequests: List<TaskRequest> = emptyList(),
     /** Who it takes files from: MACHINE/SESSION, or a whole machine (ADR-048). */
@@ -179,8 +183,29 @@ data class CageOffer(
     val shared: Boolean = false, val sharedIn: String = "/shared",
 )
 
-/** What "+ session" offers on a machine: its harnesses, and a cage if it has podman. */
-data class SessionOffer(val harnesses: List<Harness>, val cage: CageOffer?)
+/** What "+ session" offers on a machine: its harnesses, a cage if it has podman, and its Claude Code login (null from an agent too old to say). */
+data class SessionOffer(val harnesses: List<Harness>, val cage: CageOffer?, val claudeLogin: ClaudeLogin? = null)
+
+/**
+ * A machine's Claude Code login (GET /v1/claude/login, ADR-081): the
+ * machine's, not a session's. [flow] is a login started from an app.
+ */
+data class ClaudeLogin(val loggedIn: Boolean, val method: String = "", val email: String = "", val error: String = "", val flow: LoginFlow? = null) {
+    /** Not logged in, and that was read, not a failure to read it. */
+    val needed get() = !loggedIn && error.isEmpty()
+
+    companion object {
+        fun parse(o: JSONObject): ClaudeLogin = ClaudeLogin(o.optBoolean("logged_in"), o.optString("method"), o.optString("email"),
+            o.optString("error"), o.optJSONObject("flow")?.let { LoginFlow.parse(it) })
+    }
+}
+
+/** One `claude auth login` the agent runs: "waiting" for the code, "checking", "done" or "failed". */
+data class LoginFlow(val id: String, val url: String, val state: String, val error: String = "") {
+    companion object {
+        fun parse(o: JSONObject) = LoginFlow(o.optString("id"), o.optString("url"), o.optString("state"), o.optString("error"))
+    }
+}
 
 /** Claude Code alone: what an agent too old to list its harnesses runs. */
 val claudeOnly = listOf(Harness("claude", "Claude Code", true))
@@ -261,6 +286,8 @@ class AgentClient(private val address: String) {
                 limited = Limited.parse(s.optJSONObject("limited")),
                 acceptCaged = s.optBoolean("accept_caged"),
                 freshByAgents = s.optBoolean("fresh_by_agents"),
+                whileWorking = s.optString("while_working"),
+                goal = s.optString("goal"),
                 acceptFilesFrom = s.optJSONArray("accept_files_from")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
                 acceptCagedFrom = s.optJSONArray("accept_caged_from")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
                 taskRequests = s.optJSONArray("task_requests")?.let { a ->
@@ -292,6 +319,23 @@ class AgentClient(private val address: String) {
 
     /** The harnesses this machine runs, Claude Code first. */
     fun harnesses(): List<Harness> = offer().harnesses
+
+    /** This machine's Claude Code login, and a login in progress. */
+    fun claudeLogin(): ClaudeLogin = ClaudeLogin.parse(JSONObject(request("GET", "/v1/claude/login", null)))
+
+    /** Starts `claude auth login` there: the flow, with the URL to sign in at. */
+    fun startClaudeLogin(): LoginFlow = LoginFlow.parse(JSONObject(request("POST", "/v1/claude/login", "", timeoutMs = 30_000)))
+
+    /** Hands the sign-in page's code to the waiting login; it is "checking" until claudeLogin() says otherwise. */
+    fun claudeLoginCode(id: String, code: String): ClaudeLogin {
+        val o = JSONObject(request("POST", "/v1/claude/login/${enc(id)}/code", JSONObject().put("code", code.trim()).toString()))
+        return ClaudeLogin.parse(o.optJSONObject("login") ?: JSONObject()).copy(flow = o.optJSONObject("flow")?.let { LoginFlow.parse(it) })
+    }
+
+    /** Gives up on a login in progress. */
+    fun cancelClaudeLogin() {
+        request("DELETE", "/v1/claude/login", null)
+    }
 
     /** The harnesses this machine runs, and whether it can cage a session. */
     fun offer(): SessionOffer =
@@ -411,6 +455,46 @@ class AgentClient(private val address: String) {
     fun sendOutbox(session: String, to: String): String =
         JSONObject(request("POST", "/v1/sessions/${enc(session)}/outbox/send", JSONObject().put("to", to).toString(), 360_000))
             .optString("result")
+
+    /** The goals this machine's sessions lead (ADR-096), archived ones too. */
+    fun goals(): List<Goal> = Goal.list(JSONObject(request("GET", "/v1/goals", null)).optJSONArray("goals"))
+
+    /** The owner's word on a goal: take it on, confirm it done, reopen, decline. */
+    fun setGoalState(id: String, state: String, summary: String = "") {
+        request("POST", "/v1/goals/${enc(id)}/state", JSONObject().put("state", state).put("summary", summary).toString())
+    }
+
+    fun archiveGoal(id: String, on: Boolean) {
+        request("POST", "/v1/goals/${enc(id)}/archive", JSONObject().put("archived", on).toString())
+    }
+
+    /** A session's routines (ADR-099), and why none runs, if none does. */
+    fun routines(session: String): Pair<List<Routine>, String> {
+        val o = JSONObject(request("GET", "/v1/sessions/${enc(session)}/schedule", null))
+        return Routine.list(o.optJSONArray("routines")) to o.optString("paused")
+    }
+
+    /** Every visible session's routines on this machine: session name → its routines. */
+    fun allRoutines(): List<Pair<String, List<Routine>>> {
+        val a = JSONObject(request("GET", "/v1/schedule", null)).optJSONArray("sessions") ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { it.optString("session") to Routine.list(it.optJSONArray("routines")) }
+    }
+
+    /** Adds a routine (id empty) or changes one; written by the owner, so its checks run. */
+    fun saveRoutine(session: String, r: RoutineDraft): String {
+        val o = JSONObject().put("title", r.title.trim()).put("start", r.start).put("freq", r.freq)
+            .put("interval", r.interval.coerceAtLeast(1)).put("checks", r.checks).put("prompt", r.prompt).put("enabled", r.enabled)
+        if (r.id.isNotEmpty()) o.put("id", r.id)
+        return JSONObject(request("POST", "/v1/sessions/${enc(session)}/schedule", o.toString())).optString("id")
+    }
+
+    /** Runs a routine now, whatever its check prints; its one-line result. */
+    fun runRoutineNow(session: String, id: String): String =
+        JSONObject(request("POST", "/v1/sessions/${enc(session)}/schedule/${enc(id)}/run", "")).optString("result")
+
+    fun removeRoutine(session: String, id: String) {
+        request("DELETE", "/v1/sessions/${enc(session)}/schedule/${enc(id)}", null)
+    }
 
     fun removeDropped(session: String, from: String, file: String) {
         request("DELETE", "/v1/sessions/${enc(session)}/drop?from=${enc(from)}&file=${enc(file)}", null)
@@ -581,6 +665,11 @@ class AgentClient(private val address: String) {
         request("POST", "/v1/sessions/${enc(session)}/settings", JSONObject().put("fresh_by_agents", on).toString())
     }
 
+    /** What a message sent while it works does: "steer" (in at its next step) or "queue" (after its turn), ADR-097. */
+    fun setWhileWorking(session: String, how: String) {
+        request("POST", "/v1/sessions/${enc(session)}/settings", JSONObject().put("while_working", how).toString())
+    }
+
     /** Ends the session's process, stuck or not, and starts it again on the same conversation. */
     fun restart(session: String) {
         request("POST", "/v1/sessions/${enc(session)}/restart", null)
@@ -728,7 +817,7 @@ fun parseOffer(raw: String): SessionOffer {
             (0 until (ims?.length() ?: 0)).map { i -> ims!!.getString(i) }.ifEmpty { listOf(it.optString("image")) },
             it.optBoolean("nix"), it.optBoolean("sealed"),
             it.optBoolean("shared"), it.optString("shared_in").ifEmpty { "/shared" })
-    })
+    }, o.optJSONObject("claude_login")?.let { ClaudeLogin.parse(it) })
 }
 
 /**
@@ -746,3 +835,34 @@ fun parsePeerList(json: String): List<Triple<String, String, String>> {
         }
     }.filter { AgentClient.isMeshAddress(it.third) }
 }
+
+/** One run of a routine: when, whether its checks saw something new, whether the model was woken. */
+data class RoutineRun(val ran: String, val changed: Boolean, val woke: Boolean, val result: String)
+
+/** A routine as its agent keeps it (ADR-099). */
+data class Routine(
+    val id: String, val title: String, val start: String, val freq: String, val interval: Int,
+    val prompt: String, val checks: String, val enabled: Boolean, val next: String,
+    val runs: List<RoutineRun>, val checksOff: Boolean,
+) {
+    companion object {
+        fun list(a: org.json.JSONArray?): List<Routine> = if (a == null) emptyList() else (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            val f = o.optJSONObject("fields") ?: JSONObject()
+            val rec = o.optJSONObject("recur")
+            val runs = o.optJSONArray("runs")
+            Routine(o.optString("id"), o.optString("title"), o.optString("start"), rec?.optString("freq").orEmpty(),
+                rec?.optInt("interval", 1) ?: 1, f.optString("prompt"), f.optString("checks"), f.optBoolean("enabled", true),
+                o.optString("next"),
+                if (runs == null) emptyList() else (0 until runs.length()).map { runs.getJSONObject(it) }
+                    .map { RoutineRun(it.optString("ran"), it.optBoolean("changed"), it.optBoolean("woke"), it.optString("result")) },
+                o.optBoolean("checks_off"))
+        }
+    }
+}
+
+/** A routine as written in the app: start is RFC 3339. */
+data class RoutineDraft(
+    val id: String = "", val title: String = "", val start: String = "", val freq: String = "daily", val interval: Int = 1,
+    val checks: String = "", val prompt: String = "", val enabled: Boolean = true,
+)

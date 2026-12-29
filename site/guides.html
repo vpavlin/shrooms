@@ -777,11 +777,15 @@ relay_token = "…"     <span class="c"># only if its operator asks for one</spa
 </p>
 
 <p>
-    <strong>A blind relay has to be configured, and cannot be discovered.</strong>
-    A relay of your own announces itself and every node picks it up; a stranger's
-    cannot, because announcing means holding the network key, which is exactly
-    what it must never have. That is the same property that makes it safe to
-    use, seen from the other side.
+    <strong>A blind relay cannot announce itself on your mesh</strong> — that
+    would mean holding the network key, which is exactly what it must never
+    have. It can be <em>found</em> another way: a public relay registers itself
+    with Logos Messaging's service discovery, and a device that nobody can dial
+    looks it up there, checks it, and tells its own mesh which relay to reach it
+    through (<a href="adr/090-blind-relays-found-through-service-discovery.html">ADR-090</a>).
+    Configured relays and the ones your mesh's admin names still come first;
+    a discovered relay is what a device uses when it has neither.
+    <a href="#findable">Making a relay findable</a> is below.
 </p>
 
 <h3>What the operator can and cannot see</h3>
@@ -868,6 +872,55 @@ relay_token = "…"     <span class="c"># only if its operator asks for one</spa
   packet relayed in 33ms
 
 OK — forwards, and cannot be pointed at an address that does not answer</code></pre>
+
+<h3 id="findable">Making it findable</h3>
+
+<p>
+    A relay that only you know about helps the meshes you tell. One that is
+    <em>findable</em> helps anybody whose device cannot be dialled — on carrier
+    NAT, on a hotel network — without them configuring anything. Run a second,
+    optional container beside the relay: it registers the relay with Logos
+    Messaging's service discovery under <code>/shrooms/blind-relay/1</code>,
+    and devices look it up there. The relay itself does not change, holds no
+    keys and learns nothing new.
+</p>
+
+<p>
+    You need a host with a public address (not behind NAT: being reachable when
+    the devices are not is the relay's whole job), UDP <code>51820</code> for
+    the relay and TCP <code>9102</code> for the advertiser open from the
+    internet, and about 500&nbsp;MB of disk for the advertiser, which carries a
+    Logos Core session. amd64 or arm64.
+</p>
+
+<pre><code><span class="cmd">curl -fsSLO https://raw.githubusercontent.com/vpavlin/shrooms/master/deploy/relay-advertise/compose.yml
+PUBLIC_IP=203.0.113.10 docker compose up -d
+curl -s 127.0.0.1:9103/status</span></code></pre>
+
+<p>
+    <code>relay_ok</code> says the advertiser could use your relay the way a
+    device would, from outside; <code>advertising</code> that it is registered.
+    It probes the relay every ten minutes and withdraws the advert while the
+    probe fails, so a broken relay is never handed to anybody. Only open relays
+    advertise — a device that found one asking for a token would have no token.
+</p>
+
+<p>
+    Be patient with it. Finding a service with few advertisers is unreliable on
+    Logos Messaging today: on 2026-12-07 a laptop found ours on its fourth
+    lookup, three minutes in, but on other days most lookups came back empty
+    (<a href="https://github.com/logos-co/logos-libp2p-module/issues/136">logos-libp2p-module#136</a>).
+    Devices keep looking in the background and share what they find with
+    their mesh, and every relay that advertises makes the next lookup more
+    likely to succeed. That is the most useful thing a second relay does.
+</p>
+
+<p>
+    The full operator notes — what it costs, the per-device ceiling the compose
+    file sets, why the advertiser carries its own build of
+    <code>libp2p_module</code> for now — are in
+    <a href="https://github.com/vpavlin/shrooms/blob/master/deploy/relay-advertise/README.md">deploy/relay-advertise</a>.
+</p>
 
 <p>
     On ephemeral compute the whole thing costs a few tens of cents a month —

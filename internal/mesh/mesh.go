@@ -143,6 +143,14 @@ type Mesh struct {
 	// named none of its own (advice.go). Swapped whole, so readers need no
 	// lock; allRelays is the list everything else walks.
 	adopted atomic.Pointer[[]relayTarget]
+	// found are the relays this device's own lookups returned (ADR-090,
+	// discovered.go); named is the one it is reachable through, guarded by
+	// relayMu; discKey is the discovery registrations last sent, so a change
+	// re-registers at once.
+	found     atomic.Pointer[[]relayTarget]
+	named     netip.AddrPort
+	discKey   string
+	discKnown atomic.Pointer[[]netip.AddrPort]
 	// adviceMu guards the statement held and its wire form, which is what gets
 	// repeated.
 	adviceMu      sync.Mutex
@@ -1734,17 +1742,18 @@ func (m *Mesh) announceWith(now time.Time, fresh bool) error {
 		}
 	}
 	a := &control.Announce{
-		Kind:       control.KindAnnounce,
-		DevicePub:  m.st.Identity.DevicePub,
-		WGPub:      wgPub,
-		Name:       m.cfg.Name,
-		Endpoints:  m.candidates(),
-		Seq:        seq,
-		Timestamp:  now.Unix(),
-		Relay:      m.cfg.Relay,
-		Fresh:      fresh,
-		Credential: m.st.Credential,
-		Boot:       boot,
+		Kind:        control.KindAnnounce,
+		DevicePub:   m.st.Identity.DevicePub,
+		WGPub:       wgPub,
+		Name:        m.cfg.Name,
+		Endpoints:   m.candidates(),
+		Seq:         seq,
+		Timestamp:   now.Unix(),
+		Relay:       m.cfg.Relay,
+		Fresh:       fresh,
+		Credential:  m.st.Credential,
+		Boot:        boot,
+		BlindRelays: m.AnnouncedBlindRelays(now),
 	}
 
 	// Trim until it fits. The announce is padded to a fixed size and Seal
@@ -1758,7 +1767,16 @@ func (m *Mesh) announceWith(now time.Time, fresh bool) error {
 	// usefulness: reflexive first, then configured, then local addresses.
 	raw, err := m.keys().Seal(topic.Epoch(now), m.st.Identity.DevicePriv, a)
 
-	// The bootstrap address goes first, before any endpoint. It is a
+	// Shared relay candidates go first of all (ADR-090): they help other
+	// members find a relay, while the named relay before them is how this
+	// device is reached, and is kept until the very last.
+	for err != nil && len(a.BlindRelays) > 1 && errors.Is(err, control.ErrTooLarge) {
+		a.BlindRelays = a.BlindRelays[:len(a.BlindRelays)-1]
+		m.log.Debug("announce too large; dropping a shared relay candidate")
+		raw, err = m.keys().Seal(topic.Epoch(now), m.st.Identity.DevicePriv, a)
+	}
+
+	// The bootstrap address goes next, before any endpoint. It is a
 	// convenience for somebody's *next* start (ADR-031); an endpoint is how
 	// anybody reaches this node at all, now. Losing an endpoint to keep it
 	// would be the wrong way round, and this field is new enough that the
@@ -1774,6 +1792,11 @@ func (m *Mesh) announceWith(now time.Time, fresh bool) error {
 		a.Endpoints = a.Endpoints[:len(a.Endpoints)-1]
 		m.log.Debug("announce too large; dropping the least useful endpoint",
 			"remaining", len(a.Endpoints))
+		raw, err = m.keys().Seal(topic.Epoch(now), m.st.Identity.DevicePriv, a)
+	}
+	if err != nil && len(a.BlindRelays) > 0 && errors.Is(err, control.ErrTooLarge) {
+		a.BlindRelays = nil
+		m.log.Warn("announce too large; dropping the named relay, so peers without a direct path cannot reach this device")
 		raw, err = m.keys().Seal(topic.Epoch(now), m.st.Identity.DevicePriv, a)
 	}
 
@@ -1794,7 +1817,17 @@ func (m *Mesh) announceWith(now time.Time, fresh bool) error {
 	// changes — so say why, once per state rather than every 45 seconds.
 	if len(a.Endpoints) == 0 && wanted == 0 && !m.noEndpoints {
 		m.noEndpoints = true
-		if err := LocalAddrsProblem(); err != nil {
+		// On a phone the app reports the addresses (ProvideLocalAddrs), and
+		// the netlink error below is expected and beside the point: this
+		// warning named it on mobile data on 2026-10-31, when what had
+		// happened was that the network's addresses were none worth giving
+		// (the carrier's NAT).
+		if given, ok := providedAddrs.Load().([]netip.Addr); ok {
+			m.log.Warn("announcing no endpoints: none of the addresses this device's network has can be given",
+				"network", given,
+				"effect", "peers can see this node but cannot dial it",
+				"fix", "it needs a peer that can reach it first — a relay, or a node with a public address")
+		} else if err := LocalAddrsProblem(); err != nil {
 			m.log.Warn("announcing no endpoints: cannot list this device's own addresses",
 				"err", err,
 				"effect", "peers can see this node but cannot dial it",
@@ -2093,6 +2126,16 @@ func (m *Mesh) handle(ev waku.Event) {
 	// from the network key. Checked first and cheaply: normally there is no
 	// invite open and this is a map lookup on a topic that never matches.
 	if m.handleInvite(msg.ContentTopic, msg.Payload, now) {
+		return
+	}
+
+	// Ours by topic before anything is opened (ADR-095). Every event on the
+	// shard reaches every mesh this daemon runs — other applications' traffic,
+	// and our other meshes' — and each used to pay some thirty failed opens
+	// below, the same epoch keys tried once per kind. Every message of ours
+	// goes out on the current topic (send), so one outside the window is
+	// nobody's we can read.
+	if !ownTopic(m.nk, msg.ContentTopic, now) {
 		return
 	}
 
@@ -2465,6 +2508,10 @@ func (m *Mesh) syncPeers() error {
 			// pinhole open to us to stay registered, so it is reachable where
 			// it registered from — and routing it through some other relay,
 			// which it may not be registered with, would cut it off.
+		case m.viaDiscoveredRelay(p, now, !rl.ok, &peer):
+			// No direct path, and the peer named a relay it found through
+			// service discovery, or we have one and nothing else would do
+			// (ADR-090, discovered.go).
 		case rl.ok && rl.id != p.ID():
 			// No direct path. Route through the relay rather than leaving the
 			// peer unreachable — failing over is just an endpoint swap, with no
@@ -2568,6 +2615,9 @@ const RoamFights = 3
 // RoamTruce is how long to leave a peer's endpoint alone after conceding.
 const RoamTruce = 2 * time.Minute
 
+// RoamTruceMax is the longest a truce grows to (see yieldRoam).
+const RoamTruceMax = 16 * time.Minute
+
 // yieldRoam decides whether to keep correcting an endpoint or accept the one
 // the device learned, and reports true when it is time to stop.
 //
@@ -2604,6 +2654,26 @@ func (m *Mesh) yieldRoam(id, name string, now time.Time) bool {
 	if now.Before(f.until) {
 		return true
 	}
+	// Drifting again as soon as a truce ends is the same fight, not a new
+	// one: concede at once, for twice as long, up to RoamTruceMax. A phone
+	// on mobile data and k11 went round the cycle every three minutes all of
+	// a morning (2026-10-31), two rewrites each time, because each truce
+	// started the count from zero. A peer that stays settled through a whole
+	// truce's length starts from the shortest one again, so a working
+	// direct path is still corrected back to within RoamTruce.
+	if !f.until.IsZero() {
+		if now.Sub(f.until) < RoamTruce/2 {
+			if f.truce < RoamTruceMax {
+				f.truce = min(max(f.truce, RoamTruce)*2, RoamTruceMax)
+			}
+			f.until, f.last = now.Add(f.truce), now
+			m.roams[id] = f
+			m.log.Info("keeping the endpoint WireGuard learned; ours kept being overwritten",
+				"peer", name, "for", f.truce)
+			return true
+		}
+		f.until, f.truce = time.Time{}, 0
+	}
 	// A peer that stopped drifting starts again from zero, so an occasional
 	// correction never accumulates into a concession.
 	if !f.last.IsZero() && now.Sub(f.last) > RoamTruce {
@@ -2616,6 +2686,7 @@ func (m *Mesh) yieldRoam(id, name string, now time.Time) bool {
 		return false
 	}
 	f.count = 0
+	f.truce = RoamTruce
 	f.until = now.Add(RoamTruce)
 	m.roams[id] = f
 	m.log.Info("keeping the endpoint WireGuard learned; ours kept being overwritten",
@@ -2649,6 +2720,7 @@ type roamFight struct {
 	count int
 	last  time.Time
 	until time.Time
+	truce time.Duration // the current truce's length; grows while the fight goes on
 }
 
 // hostEntries is what the managed /etc/hosts block should contain.
@@ -2724,4 +2796,15 @@ func (m *Mesh) refreshHosts() {
 	if changed {
 		m.log.Info("updated /etc/hosts", "entries", len(entries))
 	}
+}
+
+// ownTopic is whether a content topic is one of this mesh's, in the window of
+// epochs a peer's clock may be on.
+func ownTopic(nk identity.NetworkKey, contentTopic string, now time.Time) bool {
+	for _, name := range topic.Window(nk, now) {
+		if name == contentTopic {
+			return true
+		}
+	}
+	return false
 }

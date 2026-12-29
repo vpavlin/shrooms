@@ -39,20 +39,16 @@ import (
 	"github.com/vpavlin/shrooms/internal/wg"
 )
 
-// DefaultSocket is the daemon's control socket. The CLI is a thin client over
-// it, which also gives monitoring a hook for free.
-const DefaultSocket = "/run/shrooms/shrooms.sock"
-
-// LegacySocket is where the daemon listened before the rename. The CLI falls
-// back to it so a running pre-rename daemon stays reachable from a new binary.
-const LegacySocket = "/run/logos-vpn/logos-vpn.sock"
-
 // errRestartRequested ends the daemon because somebody asked it to, over the
 // control socket. Distinct from a fault so the exit line says which it was —
 // "restarted on request" and "restarted because the rendezvous plane was deaf"
 // look identical in a journal otherwise, and they are the two things anybody
 // reading that journal is trying to tell apart.
 var errRestartRequested = errors.New("restart requested over the control socket")
+
+// rlnClient answers the delivery library's RLN questions, when rln_helper is
+// set; status reads what it saw.
+var rlnClient *rln.Client
 
 func cmdDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
@@ -204,9 +200,11 @@ func cmdDaemon(args []string) error {
 	// "RLN is on". Not fatal: a node without proofs is what every node was
 	// before, and logos.test does not check them.
 	if cfg.RLNHelper != "" {
-		if err := waku.InstallRLN(rln.NewClient(cfg.RLNHelper)); err != nil {
+		c := rln.NewClient(cfg.RLNHelper)
+		if err := waku.InstallRLN(c); err != nil {
 			log.Warn("RLN stays off", "helper", cfg.RLNHelper, "err", err)
 		} else {
+			rlnClient = c
 			log.Info("RLN on: proofs from the helper", "helper", cfg.RLNHelper)
 		}
 	}
@@ -383,20 +381,21 @@ func cmdDaemon(args []string) error {
 		// Serving DNS and being asked are different things; the daemon used to
 		// do only the first and report success. Scoped to the suffix, so the
 		// system's own resolvers keep everything else.
-		if err := dnssrv.Register(ctx, cfg.Interface, self, cfg.HostsSuffix, also...); err != nil {
+		primaryIface := instances[0].tunName
+		if err := dnssrv.Register(ctx, primaryIface, self, cfg.HostsSuffix, also...); err != nil {
 			dns.Err = err.Error()
 			rt.dns.Store(&dns)
 			log.Warn("could not register the resolver with the host; "+
 				"mesh names will not resolve system-wide",
 				"err", err,
-				"hint", dnssrv.RegisterCommand("", cfg.Interface, self.String(),
+				"hint", dnssrv.RegisterCommand("", primaryIface, self.String(),
 					cfg.HostsSuffix, also...))
 		} else {
 			log.Info("resolver registered with the host",
-				"interface", cfg.Interface, "domain", "~"+cfg.HostsSuffix)
+				"interface", primaryIface, "domain", "~"+cfg.HostsSuffix)
 			dns.Registered = true
 			rt.dns.Store(&dns)
-			defer dnssrv.Unregister(cfg.Interface)
+			defer dnssrv.Unregister(primaryIface)
 		}
 	}
 
@@ -455,6 +454,8 @@ func cmdDaemon(args []string) error {
 	// from connection state and traffic, and once hung inside a library call
 	// for hours on a node whose library had died. See libwatch.go.
 	go watchLibrary(ctx, log, *stateDir, errs)
+	// Public blind relays, for the meshes that want one (ADR-090).
+	go runRelayDiscovery(ctx, log, cfg, *stateDir, instances)
 
 	// Ask the router for a way in, per mesh, unless told not to. Best effort
 	// by construction: a router that refuses leaves the node exactly where it
@@ -595,6 +596,16 @@ type meshStatus struct {
 	BlindRelaysConfigured int  `json:"blind_relays_configured,omitempty"`
 	BlindRelaysRefused    bool `json:"blind_relays_refused,omitempty"`
 
+	// Relays found through service discovery (ADR-090): RelayDiscover is the
+	// mode ("only", "off", or empty for when nothing else gives one),
+	// RelaysFound what this device's own lookups returned, RelayNamed the one
+	// it tells its peers to reach it through, and whether that one answers.
+	RelayDiscover     string   `json:"relay_discover,omitempty"`
+	RelaysFound       []string `json:"relays_found,omitempty"`
+	RelayNamed        string   `json:"relay_named,omitempty"`
+	RelayNamedAnswers bool     `json:"relay_named_answers,omitempty"`
+	RelayNamedByPeers []string `json:"relay_named_by_peers,omitempty"`
+
 	// BoundHere is what is listening on *this* device's address on this mesh,
 	// whether or not it is announced — the same list `shrooms bound` prints.
 	//
@@ -672,6 +683,10 @@ type statusPayload struct {
 	// single-mesh node reports one, and everything above still describes it.
 	Meshes []meshStatus `json:"meshes,omitempty"`
 
+	// RelayLookups is this device's search for public blind relays (ADR-090),
+	// when it has a session to search with.
+	RelayLookups *relayLookups `json:"relay_lookups,omitempty"`
+
 	Name    string       `json:"name"`
 	Overlay string       `json:"overlay"`
 	Prefix  string       `json:"prefix"`
@@ -726,6 +741,12 @@ type statusPayload struct {
 	// unreachable while every tunnel keeps working, and without this that
 	// situation is indistinguishable from "nobody else is online".
 	Rendezvous rendezvousStatus `json:"rendezvous"`
+
+	// RLN is what the replies to the delivery library say about this node's
+	// proofs (ADR-086), present only with rln_helper set. It fails quietly
+	// otherwise: proofs stopped for hours on 2026-12-03 and the first sign was
+	// a phone that could no longer see the machine.
+	RLN *rln.Stats `json:"rln,omitempty"`
 
 	// Reflexive is what peers report observing our source address as. Several
 	// distinct values means endpoint-dependent (symmetric) NAT, which is the
@@ -1502,6 +1523,7 @@ func watchRendezvous(ctx context.Context, log *slog.Logger, instances []*instanc
 func restartable() bool {
 	return os.Getenv("INVOCATION_ID") != "" ||
 		os.Getenv("NOTIFY_SOCKET") != "" ||
+		os.Getenv("SHROOMS_SUPERVISED") != "" ||
 		os.Getpid() == 1
 }
 
@@ -1588,12 +1610,13 @@ func serveControl(ctx context.Context, log *slog.Logger, path string, instances 
 	snapshot := func() statusPayload {
 		now := time.Now()
 		out := statusPayload{
-			Name:    cfg.Name,
-			Overlay: self.String(),
-			Prefix:  nk.Prefix().String(),
-			Version: version,
-			Config:  absPath(rt.cfgPath),
-			Memory:  memPtr(memstat.Read()),
+			RelayLookups: lookups.snapshot(),
+			Name:         cfg.Name,
+			Overlay:      self.String(),
+			Prefix:       nk.Prefix().String(),
+			Version:      version,
+			Config:       absPath(rt.cfgPath),
+			Memory:       memPtr(memstat.Read()),
 		}
 		if rt.cfgRefused != "" {
 			out.ConfigRefused = rt.cfgRefused
@@ -1619,12 +1642,13 @@ func serveControl(ctx context.Context, log *slog.Logger, path string, instances 
 			out.OverlayV4 = v4self.String()
 		}
 		for _, in := range instances {
+			iface := in.tunName
 			ms := meshStatus{
 				Label:   in.label,
 				Device:  hex.EncodeToString(in.mesh.DevicePub()),
 				Overlay: in.self.String(),
 				Prefix:  in.prefix.String(),
-				Iface:   in.iface,
+				Iface:   iface,
 				Port:    in.listenPort(),
 				Peers:   len(in.mesh.Roster().Current(now)),
 			}
@@ -1651,6 +1675,14 @@ func serveControl(ctx context.Context, log *slog.Logger, path string, instances 
 				ms.RelayAdvised = append(ms.RelayAdvised, a.String())
 			}
 			ms.RelayAdviceSerial = in.mesh.RelayAdviceSerial()
+			ms.RelayDiscover = in.mesh.DiscoverMode()
+			for _, a := range in.mesh.FoundRelays() {
+				ms.RelaysFound = append(ms.RelaysFound, a.String())
+			}
+			if named, answers := in.mesh.NamedRelay(time.Now()); named.IsValid() {
+				ms.RelayNamed, ms.RelayNamedAnswers = named.String(), answers
+			}
+			ms.RelayNamedByPeers = in.mesh.RelaysNamedByPeers(time.Now())
 			if at, blind, ok := in.mesh.RelayInUse(); ok {
 				ms.RelayUsing, ms.RelayUsingBlind = at.String(), blind
 				for _, a := range ms.RelayAdvised {
@@ -1738,6 +1770,10 @@ func serveControl(ctx context.Context, log *slog.Logger, path string, instances 
 		}
 
 		h := m.Health()
+		if rlnClient != nil {
+			st := rlnClient.Stats()
+			out.RLN = &st
+		}
 		out.Rendezvous = rendezvousStatus{
 			Status:  h.Status,
 			OK:      h.OK(now),
@@ -1920,6 +1956,14 @@ func serveControl(ctx context.Context, log *slog.Logger, path string, instances 
 	// Prometheus metrics on the mesh addresses (docs/metrics.md).
 	if cfg.MetricsPort != 0 {
 		go newMetricsServer(cfg.MetricsPort, snapshot, log).run(ctx)
+	}
+
+	// The shared clipboard (ADR-083): taken on the mesh addresses, sent and
+	// read through this socket.
+	if rt != nil && rt.st != nil {
+		clips := newClipServer(rt.st.Dir(), snapshot, log)
+		go clips.run(ctx)
+		clipHandlers(mux, clips)
 	}
 
 	// A second, read-only mux for the loopback port (ADR-025).

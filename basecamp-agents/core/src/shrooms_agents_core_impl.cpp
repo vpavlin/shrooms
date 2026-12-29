@@ -1,6 +1,9 @@
 #include "shrooms_agents_core_impl.h"
+#include "bundled_agent.h"
 #include "doc_chat.h"
 #include "shrooms_agents.h"
+
+#include <nlohmann/json.hpp>
 
 #include <cctype>
 #include <cerrno>
@@ -214,6 +217,20 @@ std::string ShroomsAgentsCoreImpl::agentPeers()
     std::string out, err;
     if (!agents::request(agents::kLocal, "GET", "/v1/peers", "", 5, out, err)) return errorJson("agent", err);
     return out;
+}
+
+std::string ShroomsAgentsCoreImpl::aiGateway()
+{
+    std::string out, err;
+    if (!agents::request(agents::kLocal, "GET", "/v1/llm/basecamp", "", 5, out, err)) return errorJson("agent", err);
+    return out;
+}
+
+std::string ShroomsAgentsCoreImpl::aiGatewayDisconnect()
+{
+    std::string out, err;
+    if (!agents::request(agents::kLocal, "DELETE", "/v1/llm/basecamp", "", 5, out, err)) return errorJson("agent", err);
+    return "{\"set\":false}";
 }
 
 std::string ShroomsAgentsCoreImpl::aiOpen(const std::string& address, const std::string& session,
@@ -510,4 +527,7 @@ void ShroomsAgentsCoreImpl::onContextReady()
 {
     // Set once, before any of the hub's threads runs: they only read it.
     hub().onChange = [this](const std::string& what) { agentChanged(what); };
+    // The agent this core ships, unless one already answers (ADR-094): a
+    // machine with only Basecamp has agents with nothing else installed.
+    agents::bundledAgent().start();
 }

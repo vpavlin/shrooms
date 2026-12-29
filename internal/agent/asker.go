@@ -62,10 +62,19 @@ func askerNote(t Task, machine string) string {
 	if t.State == taskInputRequired {
 		return fmt.Sprintf("[shrooms task %s needs your answer]\n%s\n\n"+
 			"[You asked for this task. Answer it with the shrooms tool ask_agent, task %q, and what it needs; "+
-			"if you no longer need it, say that the same way.]", ref, t.Summary, ref)
+			"if you no longer need it, say that the same way.]", ref, t.Summary, ref) + goalLine(t.Goal)
 	}
 	return fmt.Sprintf("[shrooms task %s %s]\n%s\n\n"+
-		"[When you have what you needed, close it with the shrooms tool task_ack %q.]", ref, stateWord(t.State), t.Summary, ref)
+		"[When you have what you needed, close it with the shrooms tool task_ack %q.]", ref, stateWord(t.State), t.Summary, ref) + goalLine(t.Goal)
+}
+
+// goalLine names the goal a task's note is about, so the session that reads
+// it can say how the goal is going (goal_update, with that goal).
+func goalLine(goal string) string {
+	if goal == "" {
+		return ""
+	}
+	return fmt.Sprintf("\n[Part of the owner's goal %s: report on it with goal_update, goal %q.]", goal, goal)
 }
 
 // tellAsker sends the asker its note. An error when the task has no agent
@@ -88,6 +97,10 @@ func (m *Manager) tellAskerWith(t Task, extra string) error {
 	}
 	body, _ := json.Marshal(map[string]string{
 		"text": strings.TrimSpace(askerNote(t, machine) + "\n" + extra),
+		// The goal the task was asked under (ADR-096): the asker's turn
+		// that reads this runs under it, not under the goal it leads now.
+		"goal":   t.Goal,
+		"parent": t.Parent,
 		// One note per change of the task; a nudge is a new one.
 		"id": fmt.Sprintf("tasknote-%s-%s-%d", t.ID, stateWord(t.State), time.Now().UnixNano()),
 	})

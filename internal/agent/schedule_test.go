@@ -245,7 +245,7 @@ func TestASessionSetsItsOwnRoutines(t *testing.T) {
 	cal := &fakeCal{state: goodState()}
 	m, s := newScheduled(t, cal)
 	start := time.Date(2026, 10, 20, 8, 0, 0, 0, time.UTC)
-	id, err := m.ScheduleSet(s, Routine{Title: "PRs", Start: start, Freq: "daily", Interval: 2, Prompt: "review"})
+	id, err := m.ScheduleSet(s, Routine{Title: "PRs", Start: start, Freq: "daily", Interval: 2, Prompt: "review"}, true)
 	if err != nil || len(cal.state.Events) != 1 {
 		t.Fatalf("add: %v %+v", err, cal.state.Events)
 	}
@@ -254,13 +254,13 @@ func TestASessionSetsItsOwnRoutines(t *testing.T) {
 		t.Fatalf("as written: %+v", e)
 	}
 	off := false
-	if _, err := m.ScheduleSet(s, Routine{ID: id, Title: "PRs", Start: start, Prompt: "review", Enabled: &off}); err != nil ||
+	if _, err := m.ScheduleSet(s, Routine{ID: id, Title: "PRs", Start: start, Prompt: "review", Enabled: &off}, true); err != nil ||
 		cal.state.Events[0].Fields["enabled"] != false || cal.state.Events[0].Recur != nil {
 		t.Fatalf("change: %v %+v", err, cal.state.Events[0])
 	}
 	for _, bad := range []Routine{{Start: start, Prompt: "x"}, {Title: "x", Prompt: "x"}, {Title: "x", Start: start},
 		{Title: "x", Start: start, Prompt: "x", Freq: "hourly"}} {
-		if _, err := m.ScheduleSet(s, bad); err == nil {
+		if _, err := m.ScheduleSet(s, bad, true); err == nil {
 			t.Errorf("%+v taken", bad)
 		}
 	}
@@ -269,7 +269,7 @@ func TestASessionSetsItsOwnRoutines(t *testing.T) {
 	}
 	m.Create("other", t.TempDir())
 	o, _ := m.Get("other")
-	if _, err := m.ScheduleSet(o, Routine{Title: "x", Start: start, Prompt: "x"}); err == nil || !strings.Contains(err.Error(), "no schedule yet") {
+	if _, err := m.ScheduleSet(o, Routine{Title: "x", Start: start, Prompt: "x"}, true); err == nil || !strings.Contains(err.Error(), "no schedule yet") {
 		t.Errorf("a session without a calendar: %v", err)
 	}
 }

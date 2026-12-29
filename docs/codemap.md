@@ -16,7 +16,8 @@ not described. That they are all here is checked; what they say is not.
 | `assets/` | Logos and icons, and the scripts that draw them. |
 | `basecamp/` | The Shrooms Basecamp view (`Main.qml`) and what it is built from. |
 | `basecamp-agents/` | The Shrooms Agents Basecamp view; it also answers other apps' requests for AI (ADR-084). |
-| `basecamp-agents/core/` | `shrooms_agents_core`, the C++ module behind the Agents view: it reaches the agents, and serves `ai-session/1` (ADR-084). |
+| `basecamp-agents/agentbin/` | The agent, static, as a library of data `shrooms_agents_core` links and runs where no agent answers, so Basecamp alone runs agents (ADR-094). |
+| `basecamp-agents/core/` | `shrooms_agents_core`, the C++ module behind the Agents view: it reaches the agents, starts the one it ships where none runs, and serves `ai-session/1` (ADR-084, ADR-094). |
 | `basecamp-agents/test/` | Its QML harness, and its core's check against a stand-in agent. |
 | `basecamp/core/` | `shrooms_core`, the C++ module behind the Shrooms view: it reaches the daemon. |
 | `basecamp/test/` | The views' test harnesses, run by `check.sh` in CI. |
@@ -25,12 +26,16 @@ not described. That they are all here is checked; what they say is not.
 | `deploy/akash/` | A blind relay on Akash. |
 | `deploy/home/` | A blind relay on your own connection. |
 | `deploy/metrics/` | Prometheus and Grafana for the fleet (docs/metrics.md). |
-| `deps/` | Native dependencies pinned by content (liblogosdelivery). |
-| `docker/` | Container images: the daemon, the agent, and building liblogosdelivery. |
+| `deploy/relay-advertise/` | A public blind relay with its advertiser, findable through service discovery (ADR-090). |
+| `deps/` | Native dependencies pinned by content (liblogosdelivery, libp2p_module). |
+| `deps/libp2p-module/` | The libp2p_module build the relay advertiser carries (ADR-090). |
+| `docker/` | Container images: the daemon, the agent, the relay and its advertiser, and building liblogosdelivery. |
 | `docker/patches/` | Patches applied to liblogosdelivery when it is built: a Core node relays only its configured shards (ADR-067). |
 | `docs/` | Design notes, analyses and guides. |
 | `docs/adr/` | Architecture decision records, indexed in its README. |
 | `docs/agents/` | The Shrooms Agents guides: setup, using, together, cages. |
+| `examples/` | Things to copy rather than code to build. |
+| `examples/routines/` | Routines for agent sessions (ADR-099): a check, a prompt, and how to set them up. Nothing in the agent knows what they watch. |
 | `internal/` | The Go packages; each is listed below. |
 | `mobile/` | A separate Go module, the core the Android app binds (gomobile). |
 | `packaging/` | systemd units, shell completion, and installing a built release. |
@@ -62,9 +67,11 @@ not described. That they are all here is checked; what they say is not.
 | `cmd/shrooms` | Command shrooms is the mesh daemon and CLI. |
 | `cmd/shrooms-agent` | Command shrooms-agent runs this machine's coding-agent sessions (Claude Code, pi) and serves them to its user here and to the owner's other devices over the mesh (docs/agents.md). |
 | `cmd/shrooms-relay` | Command shrooms-relay forwards packets for meshes it is not a member of. |
+| `cmd/shrooms-relay-advertise` | shrooms-relay-advertise makes a public blind relay findable through Logos Messaging's service discovery (ADR-090). |
 | `cmd/shrooms-rln-helper` | Command shrooms-rln-helper answers the daemon's RLN proofs (rln_helper in its config) from rln_module in a logosctl session on the host (ADR-086). |
 | `cmd/wakuspike` | Command wakuspike is spike S1: prove that a Go process can drive liblogosdelivery via cgo, join a Waku network, and complete a publish -> receive round trip through the event callback. |
 | `internal/agent` | Package agent runs coding-agent sessions — Claude Code, pi, and other harnesses (harness.go) — and serves them to the owner's other devices over the mesh (docs/agents.md). |
+| `internal/clip` | Package clip is the shared clipboard (ADR-083): a short text sent from one device to others on the same mesh, named one by one or all of a mesh, and kept a while for picking up. |
 | `internal/control` | Package control defines the mesh control-plane messages carried over Waku. |
 | `internal/cred` | Package cred separates authority from participation. |
 | `internal/ctrl` | Package ctrl is the framing that lets control traffic share the WireGuard socket. |
@@ -77,18 +84,21 @@ not described. That they are all here is checked; what they say is not.
 | `internal/keycard` | Package keycard drives a Keycard: pairing, the secure channel, the PIN, and signing at this project's own derivation path (ADR-022). |
 | `internal/lanhost` | Package lanhost is the part of ADR-068 both sides share: a LAN host's config entry, the checks on its LAN address, and the overlay address and name a host is known by on the mesh. |
 | `internal/lanproxy` | Package lanproxy is the gateway side of ADR-068: it answers for the LAN hosts a node offers, in a userspace TCP stack, and proxies to the LAN. |
-| `internal/listeners` | Package listeners finds what is listening on this device's mesh addresses. |
+| `internal/listeners` | Package listeners finds what is listening where this device's peers can open it. |
 | `internal/logtail` | Package logtail keeps the last few hundred log lines in memory so a UI can show them. |
 | `internal/memstat` | Package memstat says where a shrooms process's memory goes. |
 | `internal/mesh` | Package mesh wires Waku discovery to the WireGuard data plane. |
 | `internal/portmap` | Package portmap asks the local router to open an inbound UDP port, so that a node behind a home NAT can be dialled directly instead of paying for a relay. |
 | `internal/relay` | Package relay carries WireGuard traffic between peers that cannot reach each other directly. |
+| `internal/relaydisco` | Package relaydisco is how public blind relays are found through Logos Messaging's service discovery (ADR-090): what a relay advertises, and the calls into a Logos Core session's libp2p_module that advertise and look up. |
 | `internal/rendezvous` | Package rendezvous adapts a Logos Delivery node to the interfaces the protocol packages define. |
 | `internal/resolvconf` | Package resolvconf reads the name servers the machine itself resolves with. |
 | `internal/rln` | Package rln answers the RLN questions of the delivery library's plugin (liblogosdelivery_rln.h) for the daemon, through a helper on the host (ADR-086, stage 2). |
 | `internal/service` | Package service publishes local ports on the mesh under their own names. |
+| `internal/sock` | Package sock holds the daemon's control socket paths so the CLI, the agent, and the tests share one definition per platform. |
 | `internal/state` | Package state handles on-disk configuration and persistent device state. |
 | `internal/topic` | Package topic derives the mesh's rotating rendezvous content topics. |
+| `internal/ustack` | Package ustack is a userspace TCP stack holding this device's own overlay addresses, for a process that cannot use the kernel's: the Android app, which is outside its own tunnel (ADR-083). |
 | `internal/v4` | Package v4 gives every peer a synthetic IPv4 address (ADR-021). |
 | `internal/waku` | Package waku is a cgo binding over liblogosdelivery (Logos Delivery / Waku). |
 | `internal/wg` | Package wg embeds wireguard-go and shares its UDP socket with our control protocol. |

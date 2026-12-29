@@ -2,7 +2,13 @@
   description = "Shrooms Agents — what grows out of the mesh";
 
   inputs = {
-    logos-module-builder.url = "github:logos-co/logos-module-builder";
+    logos-module-builder.url = "github:logos-co/logos-module-builder/c1572d8fab858151e2547c752a856dc96215c290";   # tag 0.4.0, as AI Gateway's
+    # The core this view calls: the builder needs its contract (Basecamp 0.4's
+    # access policy), and the view is built with the core's builder.
+    shrooms_agents_core = {
+      url = "path:./core";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+    };
   };
 
   # mkLogosQmlModule gives us `lgx` and `lgx-portable` package outputs from the

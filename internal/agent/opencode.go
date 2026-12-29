@@ -142,6 +142,22 @@ func (OpenCode) CageMounts(f CageFacts) []mount {
 
 func (OpenCode) CageProgram(f CageFacts) (string, error) { return openCodeProgram(f.Bin) }
 
+// SealedMounts: OpenCode's own config and data directories, the cage's, and
+// its program; none of the owner's config (CageMounts lays openCodeHostCode
+// over it read-only for an ordinary cage). Its model through the gateway,
+// in its environment (GatewayEnv).
+func (OpenCode) SealedMounts(f CageFacts) []mount {
+	cfg, data := openCodeConfigDir(f.Home), openCodeDataDir(f.Home)
+	privCfg, privData := filepath.Join(f.PrivateHome, "config"), filepath.Join(f.PrivateHome, "data")
+	os.MkdirAll(privCfg, 0o700)
+	os.MkdirAll(privData, 0o700)
+	ms := []mount{{path: privCfg, at: cfg}, {path: privData, at: data}}
+	if bin, err := openCodeProgram(f.Bin); err == nil {
+		ms = append(ms, mount{path: filepath.Dir(bin), ro: true})
+	}
+	return ms
+}
+
 // CageTrust: nothing to carry. OpenCode has no per-project trust — what a
 // session may run is its own permission config, which is the owner's settings
 // and comes in read-only.

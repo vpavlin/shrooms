@@ -36,6 +36,12 @@ stage() {
     mkdir -p "$root"/etc/systemd/user
     : > "$root"/etc/systemd/user/shrooms-agent.service
     : > "$root"/usr/local/bin/logos-vpn                     # the pre-rename name
+    mkdir -p "$root"/Library/LaunchDaemons
+    : > "$root"/Library/LaunchDaemons/xyz.vpavlin.shrooms.plist
+    home=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6 || true)
+    home=${home:-$HOME}
+    mkdir -p "$root$home/Library/LaunchAgents"
+    : > "$root$home/Library/LaunchAgents/xyz.vpavlin.shrooms-agent.plist"
     : > "$root"/usr/local/lib/shrooms/liblogosdelivery.so
     : > "$root"/usr/local/lib/shrooms/register-dns          # the resolver registrar
     : > "$root"/opt/shrooms/bin/shrooms                     # install-dist.sh
@@ -93,6 +99,10 @@ gone "$R/usr/share/bash-completion/completions/shrooms"       "completion goes"
 gone "$R/etc/systemd/system/shrooms.service"                 "the unit goes"
 gone "$R/etc/systemd/system/shrooms-resolved.service"        "the resolver unit goes"
 gone "$R/etc/systemd/system/logos-vpn.service"               "the pre-rename unit goes"
+gone "$R/Library/LaunchDaemons/xyz.vpavlin.shrooms.plist"    "the launchd daemon plist goes"
+home=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6 || true)
+home=${home:-$HOME}
+gone "$R$home/Library/LaunchAgents/xyz.vpavlin.shrooms-agent.plist" "the launchd agent plist goes"
 gone "$R/var/lib/shrooms"                                    "--purge takes the identity"
 gone "$R/etc/logos-vpn"                                      "--purge takes the pre-rename config"
 
