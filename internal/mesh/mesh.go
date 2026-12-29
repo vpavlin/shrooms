@@ -195,6 +195,8 @@ type Mesh struct {
 
 	// rates turns WireGuard's cumulative byte counters into throughput.
 	rates *rates
+	// activity tells idle tunnels from used ones (noteActivity).
+	activity *activity
 
 	// reannounce is poked when a newly-discovered peer should be told we
 	// exist. Like resync, it is signalled from the receive path and acted on
@@ -354,6 +356,7 @@ func New(log *slog.Logger, cfg state.Config, st *state.State, node *waku.Node, d
 		health:         newHealth(started),
 		timing:         newTimings(started),
 		rates:          newRates(),
+		activity:       newActivity(),
 		subscribed:     make(map[string]bool),
 	}
 	m.networkID = state.NetworkID(nk)
@@ -442,6 +445,12 @@ func New(log *slog.Logger, cfg state.Config, st *state.State, node *waku.Node, d
 
 // Paths returns every probed path for a peer, for diagnostics.
 func (m *Mesh) Paths(peerID string) []disco.Path { return m.prober.Paths(peerID) }
+
+// PathFresh reports whether a probed path to a peer is recent enough to use:
+// longer for a peer whose tunnel is idle (disco.PathFreshIdle).
+func (m *Mesh) PathFresh(peerID string, path disco.Path, now time.Time) bool {
+	return m.prober.Fresh(peerID, path, now)
+}
 
 // BestPath returns the selected path for a peer, if any.
 func (m *Mesh) BestPath(peerID string, now time.Time) (disco.Path, bool) {
@@ -780,14 +789,19 @@ func (m *Mesh) Run(ctx context.Context) error {
 				m.log.Debug("could not announce services", "err", err)
 			}
 		case now := <-probeTicker.C:
+			// One read of the data plane for the whole tick: each user had
+			// its own, and a read is a full UAPI dump and parse, so every
+			// tick did the same work twice, on a phone too.
+			stats, statsErr := m.dev.PeerStats()
+			if statsErr == nil {
+				// Before probing: which peers are idle decides who is due.
+				m.noteActivity(stats, now)
+			}
 			m.probeAll(now)
 			m.registerWithRelay()
 			m.reportUnknown()
 			m.reportUnreachable(now)
-			// One read of the data plane for both: each used to make its
-			// own, and a read is a full UAPI dump and parse, so every tick
-			// did the same work twice, on a phone too.
-			if stats, err := m.dev.PeerStats(); err == nil {
+			if statsErr == nil {
 				m.checkTunnels(stats)
 				m.sampleRates(stats, now)
 			}
@@ -1905,6 +1919,7 @@ func (m *Mesh) forget(gone []string) {
 		m.prober.Forget(id)
 		m.timing.forget(id)
 		m.rates.forget(id)
+		m.activity.forget(id)
 		// roams is only ever touched from the main loop — syncPeers and this
 		// function — so it needs no lock. The two below do.
 		delete(m.roams, id)
@@ -2708,7 +2723,7 @@ func (m *Mesh) twoWay(id, endpoint string, now time.Time) bool {
 	}
 	ap = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
 	for _, p := range m.prober.Paths(id) {
-		if netip.AddrPortFrom(p.Addr.Addr().Unmap(), p.Addr.Port()) == ap && p.Fresh(now) {
+		if netip.AddrPortFrom(p.Addr.Addr().Unmap(), p.Addr.Port()) == ap && m.prober.Fresh(id, p, now) {
 			return true
 		}
 	}

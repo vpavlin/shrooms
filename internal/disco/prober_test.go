@@ -541,3 +541,85 @@ func TestAPingTellsUsWhereAPeerIs(t *testing.T) {
 		t.Errorf("pong went to %v", sent)
 	}
 }
+
+// An idle peer's path is renewed at the idle pace, and trusted long enough
+// that the renewal comes while it is still good.
+func TestIdlePathIsRefreshedLessOften(t *testing.T) {
+	if PathRefreshIdle >= PathFreshIdle {
+		t.Fatalf("PathRefreshIdle (%s) must be less than PathFreshIdle (%s), or idle paths lapse before renewal", PathRefreshIdle, PathFreshIdle)
+	}
+	if PathFreshIdle-PathRefreshIdle < 3*ProbeInterval {
+		t.Fatalf("an idle path has %s for its renewal: not room for three tries", PathFreshIdle-PathRefreshIdle)
+	}
+
+	p := NewProber(testKey(t), newDeviceKey(t), func([]byte, netip.AddrPort) error { return nil })
+	addr := netip.MustParseAddrPort("192.168.7.2:51820")
+	now := time.Now()
+	pathAt(p, "peer", addr, time.Millisecond, now)
+	p.SetIdle("peer", true, now)
+
+	if p.NeedsProbe("peer", now.Add(PathRefresh+time.Second)) {
+		t.Error("an idle path was due at the active pace")
+	}
+	if _, ok := p.Best("peer", now.Add(PathFresh+time.Second)); !ok {
+		t.Error("an idle path expired at the active limit")
+	}
+	if !p.NeedsProbe("peer", now.Add(PathRefreshIdle)) {
+		t.Errorf("an idle path was not due after %s", PathRefreshIdle)
+	}
+	if _, ok := p.Best("peer", now.Add(PathFreshIdle)); ok {
+		t.Errorf("an idle path was still trusted after %s", PathFreshIdle)
+	}
+}
+
+// Traffic starting again makes the path due at once, and does not expire it
+// under the first packets: it keeps the idle trust while that probe is out.
+func TestWakingPeerIsProbedAtOnceAndKeepsItsPath(t *testing.T) {
+	p := NewProber(testKey(t), newDeviceKey(t), func([]byte, netip.AddrPort) error { return nil })
+	addr := netip.MustParseAddrPort("192.168.7.2:51820")
+	now := time.Now()
+	pathAt(p, "peer", addr, time.Millisecond, now)
+	p.SetIdle("peer", true, now)
+
+	// Older than the active limit, younger than the idle one.
+	woke := now.Add(PathFresh + 5*time.Second)
+	p.SetIdle("peer", false, woke)
+
+	if !p.NeedsProbe("peer", woke) {
+		t.Error("a peer whose traffic just started was not probed at once")
+	}
+	if _, ok := p.Best("peer", woke); !ok {
+		t.Error("the path expired the moment traffic started")
+	}
+	// Said again every tick: it must not move the moment it woke.
+	p.SetIdle("peer", false, woke.Add(ProbeInterval))
+	if _, ok := p.Best("peer", woke.Add(PathWake)); ok {
+		t.Error("an unanswered path was still trusted after PathWake")
+	}
+
+	// Answered in time: an ordinary active path from here.
+	pathAt(p, "peer", addr, time.Millisecond, woke.Add(time.Second))
+	if _, ok := p.Best("peer", woke.Add(PathWake)); !ok {
+		t.Error("a path that answered after waking was dropped")
+	}
+	if !p.NeedsProbe("peer", woke.Add(time.Second+PathRefresh)) {
+		t.Error("an active path was not due at the active pace")
+	}
+}
+
+// A peer nobody called idle behaves as before.
+func TestActivePathKeepsTheActiveLimits(t *testing.T) {
+	p := NewProber(testKey(t), newDeviceKey(t), func([]byte, netip.AddrPort) error { return nil })
+	now := time.Now()
+	pathAt(p, "peer", netip.MustParseAddrPort("192.168.7.2:51820"), time.Millisecond, now)
+
+	if !p.NeedsProbe("peer", now.Add(PathRefresh)) {
+		t.Error("an active path was not due after PathRefresh")
+	}
+	if _, ok := p.Best("peer", now.Add(PathFresh)); ok {
+		t.Error("an active path was trusted past PathFresh")
+	}
+	if p.Fresh("peer", Path{LastPong: now}, now.Add(PathFresh)) {
+		t.Error("Fresh trusted an active path past PathFresh")
+	}
+}

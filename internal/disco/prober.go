@@ -41,6 +41,20 @@ const (
 	// path in use is the only one whose freshness anything depends on.
 	SweepEvery = time.Minute
 
+	// PathFreshIdle and PathRefreshIdle are the same two for a peer whose
+	// tunnel carries nothing but keepalives (SetIdle). Nothing is waiting on
+	// such a path, so it is renewed about as often as WireGuard's keepalive
+	// goes out, not every PathRefresh: on a phone each renewal wakes the
+	// radio, for every direct peer, all day. PathFreshIdle leaves room for
+	// several lost renewals, which are retried every ProbeInterval once due.
+	PathFreshIdle   = 45 * time.Second
+	PathRefreshIdle = 25 * time.Second
+
+	// PathWake is how long a path keeps its idle trust after traffic starts
+	// again. The peer is re-probed at once; this covers the round trip, so
+	// the first packets do not find the path expired and detour by the relay.
+	PathWake = PathRefresh
+
 	// ProbeTimeout discards an unanswered probe.
 	ProbeTimeout = 10 * time.Second
 	// PathForget is how long a path may go unanswered before it is dropped
@@ -90,9 +104,10 @@ type Path struct {
 	LastPong time.Time
 }
 
-// Fresh reports whether the path has answered recently enough to trust.
-func (p Path) Fresh(now time.Time) bool {
-	return !p.LastPong.IsZero() && now.Sub(p.LastPong) < PathFresh
+// freshWithin reports whether the path answered within trust. How long that
+// is depends on its peer: see Prober.trustLocked.
+func (p Path) freshWithin(now time.Time, trust time.Duration) bool {
+	return !p.LastPong.IsZero() && now.Sub(p.LastPong) < trust
 }
 
 // Prober drives disco probing: it sprays pings at a peer's candidates, records
@@ -153,6 +168,11 @@ type Prober struct {
 	// misses counts a peer's probe rounds in a row with no working path to
 	// it, for the backoff in NeedsProbe.
 	misses map[string]int
+
+	// idle holds the peers whose tunnels carry no traffic, and woke when a
+	// peer last stopped being one (SetIdle).
+	idle map[string]bool
+	woke map[string]time.Time
 }
 
 // NewProber returns a prober that sends via the given function.
@@ -234,7 +254,7 @@ func (p *Prober) Probe(peerID string, candidates []netip.AddrPort, now time.Time
 		p.lastSweep = make(map[string]time.Time)
 	}
 	if sel, ok := p.selected[peerID]; ok && now.Sub(p.lastSweep[peerID]) < SweepEvery {
-		if cur, ok := p.paths[peerID][sel]; ok && cur.Fresh(now) {
+		if cur, ok := p.paths[peerID][sel]; ok && cur.freshWithin(now, p.trustLocked(peerID, now)) {
 			candidates = []netip.AddrPort{sel}
 		}
 	}
@@ -462,13 +482,18 @@ func usableReflexive(ap netip.AddrPort) bool {
 // stayed relayed: on 2026-11-08 a phone on a carrier that maps a new port per
 // destination was probed, and probed back, every 3 s all day for paths that
 // could never form, which on a phone is the radio woken every 3 s.
+//
+// A working path to an idle peer is renewed every PathRefreshIdle instead.
 func (p *Prober) NeedsProbe(peerID string, now time.Time) bool {
 	best, ok := p.Best(peerID, now)
-	if ok {
-		return now.Sub(best.LastPong) >= PathRefresh
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if ok {
+		if p.idle[peerID] {
+			return now.Sub(best.LastPong) >= PathRefreshIdle
+		}
+		return now.Sub(best.LastPong) >= PathRefresh
+	}
 	last, probed := p.lastRound[peerID]
 	return !probed || now.Sub(last) >= searchEvery(p.misses[peerID])
 }
@@ -503,6 +528,48 @@ func (p *Prober) ResetSearch(peerID string) {
 	delete(p.lastRound, peerID)
 }
 
+// SetIdle says whether a peer's tunnel is carrying traffic. An idle peer's
+// working path is trusted for PathFreshIdle and renewed every PathRefreshIdle.
+// When traffic starts again the path is due at once, and keeps the longer
+// trust for PathWake while that probe is out.
+func (p *Prober) SetIdle(peerID string, idle bool, now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if idle == p.idle[peerID] {
+		return
+	}
+	if p.idle == nil {
+		p.idle = make(map[string]bool)
+		p.woke = make(map[string]time.Time)
+	}
+	if idle {
+		p.idle[peerID] = true
+		delete(p.woke, peerID)
+		return
+	}
+	delete(p.idle, peerID)
+	p.woke[peerID] = now
+}
+
+// trustLocked is how long a pong from a peer is believed. Caller holds p.mu.
+func (p *Prober) trustLocked(peerID string, now time.Time) time.Duration {
+	if p.idle[peerID] {
+		return PathFreshIdle
+	}
+	if at, ok := p.woke[peerID]; ok && now.Sub(at) < PathWake {
+		return PathFreshIdle
+	}
+	return PathFresh
+}
+
+// Fresh reports whether a path to a peer has answered recently enough to
+// trust.
+func (p *Prober) Fresh(peerID string, path Path, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return path.freshWithin(now, p.trustLocked(peerID, now))
+}
+
 // Best returns the preferred working path for a peer.
 //
 // Sticky: once a path is in use it is kept while it still works, unless a
@@ -512,10 +579,11 @@ func (p *Prober) Best(peerID string, now time.Time) (Path, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	trust := p.trustLocked(peerID, now)
 	var cand Path
 	found := false
 	for _, path := range p.paths[peerID] {
-		if !path.Fresh(now) {
+		if !path.freshWithin(now, trust) {
 			continue
 		}
 		if !found || better(*path, cand) {
@@ -528,7 +596,7 @@ func (p *Prober) Best(peerID string, now time.Time) (Path, bool) {
 	}
 
 	// Stay where we are unless the challenger clearly beats it.
-	if cur, ok := p.paths[peerID][p.selected[peerID]]; ok && cur.Fresh(now) {
+	if cur, ok := p.paths[peerID][p.selected[peerID]]; ok && cur.freshWithin(now, trust) {
 		if !decisivelyBetter(cand, *cur) {
 			return *cur, true
 		}
@@ -703,6 +771,8 @@ func (p *Prober) Forget(peerID string) {
 	p.mu.Lock()
 	delete(p.paths, peerID)
 	delete(p.selected, peerID)
+	delete(p.idle, peerID)
+	delete(p.woke, peerID)
 	p.mu.Unlock()
 }
 
@@ -732,8 +802,9 @@ func better(a, b Path) bool {
 
 // hasFreshLocked reports a fresh path to a peer. Caller holds p.mu.
 func (p *Prober) hasFreshLocked(peerID string, now time.Time) bool {
+	trust := p.trustLocked(peerID, now)
 	for _, path := range p.paths[peerID] {
-		if path.Fresh(now) {
+		if path.freshWithin(now, trust) {
 			return true
 		}
 	}
