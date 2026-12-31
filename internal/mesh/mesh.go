@@ -1264,7 +1264,8 @@ func (m *Mesh) loadRevocations() {
 }
 
 // saveTombstones writes down which devices were revoked once (cred.Tombstone).
-func (m *Mesh) saveTombstones() {
+// The caller decides what a failure costs, so it is returned, not only logged.
+func (m *Mesh) saveTombstones() error {
 	ts := m.revoked.Tombstones()
 	out := make([]state.ForgottenRevocation, 0, len(ts))
 	for _, t := range ts {
@@ -1272,9 +1273,7 @@ func (m *Mesh) saveTombstones() {
 			DevicePub: hex.EncodeToString(t.DevicePub), Serial: t.Serial, Forgotten: t.Forgotten.Unix()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].DevicePub < out[j].DevicePub })
-	if err := m.st.SetForgottenRevocations(m.networkID, out); err != nil {
-		m.log.Error("could not persist which devices were revoked once; after a restart they can be listed as lapsed", "err", err)
-	}
+	return m.st.SetForgottenRevocations(m.networkID, out)
 }
 
 // saveRevocations writes the list back, so a restart does not re-admit a device
@@ -1916,9 +1915,14 @@ func (m *Mesh) pruneForgotten(now time.Time) {
 	if n := m.revoked.Prune(now); n > 0 {
 		m.log.Info("forgot revocations whose credentials expired anyway", "count", n)
 		// Tombstones first: a crash between the two writes leaves a device
-		// both revoked and remembered, not neither.
-		m.saveTombstones()
-		m.saveRevocations()
+		// both revoked and remembered, not neither. For the same reason the
+		// revocations stay on disk when the tombstones could not be written:
+		// the next start loads them and buries them again.
+		if err := m.saveTombstones(); err != nil {
+			m.log.Error("could not persist which devices were revoked once; keeping their revocations on disk until it can be", "err", err)
+		} else {
+			m.saveRevocations()
+		}
 	}
 	m.pruneLapsed(now)
 

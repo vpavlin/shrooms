@@ -196,7 +196,10 @@ Expiry stays the backstop, in two ways.
   like that it takes a decision about the one device.
 
 A tombstone is not signed and each node keeps its own: a node that joined
-after a revocation was forgotten has none for it. The list that matters is
+after a revocation was forgotten has none for it. Tombstones also start with
+the version that added them: a revocation a node forgot before it was
+upgraded left none, so that device can still be listed as lapsed, and the
+admin has to know it by its name. The list that matters is
 the one on the node the admin renews from. The lapsed list is held in memory,
 bounded, and drops a device not heard for `ForgetAfter`. Delivery is
 unchanged, so the device has to be online when the sweep runs.

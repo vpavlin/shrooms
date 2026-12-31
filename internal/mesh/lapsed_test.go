@@ -3,6 +3,8 @@ package mesh
 import (
 	"encoding/hex"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -186,6 +188,56 @@ func TestADeviceRevokedOnceIsNeverLapsed(t *testing.T) {
 	}
 
 	// As a restart finds it.
+	m.revoked = cred.NewList()
+	m.loadRevocations()
+	m.checkMembership(announceFor(t, peer, raw), later)
+	if got := lapsedAmong(m.Members()); len(got) != 0 {
+		t.Errorf("offered for renewal after a restart: %+v", got)
+	}
+}
+
+// If the tombstones cannot be written, the revocations must stay on disk: with
+// the second write done and the first not, a restart would remember neither
+// and offer the revoked device for renewal.
+func TestARevocationStaysOnDiskUntilItsTombstoneIsWritten(t *testing.T) {
+	m, admin, _, peer, raw, now := lapsedFixture(t)
+	m.revoked = cred.NewList()
+
+	r, err := admin.Revoke(peer.DevicePub, 5, now.Add(time.Hour), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := r.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.revoked.Add(r, wire)
+	m.saveRevocations()
+
+	// A directory with something in it where the file belongs: the write fails.
+	blocked := filepath.Join(m.st.Dir(), "revoked-once-default.json")
+	if err := os.MkdirAll(filepath.Join(blocked, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(2 * time.Hour)
+	m.pruneForgotten(later)
+	if m.revoked.Len() != 0 {
+		t.Fatal("the revocation was not forgotten")
+	}
+	if got := len(m.st.Revocations(m.networkID)); got != 1 {
+		t.Fatalf("%d revocations left on disk with no tombstone written, want 1", got)
+	}
+
+	// As a restart finds it, the write working again.
+	if err := os.RemoveAll(blocked); err != nil {
+		t.Fatal(err)
+	}
+	m.revoked = cred.NewList()
+	m.loadRevocations()
+	m.pruneForgotten(later)
+	if got := len(m.st.Revocations(m.networkID)); got != 0 {
+		t.Errorf("%d revocations still on disk once the tombstone was written", got)
+	}
 	m.revoked = cred.NewList()
 	m.loadRevocations()
 	m.checkMembership(announceFor(t, peer, raw), later)
