@@ -50,7 +50,7 @@ or without its announces.
   endpoints; known ones come back over the LAN within a probe round.
 - More probes: after a move, every peer in the roster for 90 s (a few
   packets each); peers that answer, every PathRefresh, as peers that announce
-  already were. Nothing more for peers that answer nothing.
+  already were (every PathRefreshIdle while their tunnel is idle: ADR-100). Nothing more for peers that answer nothing.
 - Both sides need it: desktops built before it still refuse a phone whose
   announces do not reach them, until those arrive.
 - The stalled delivery node is still only cured by ending the process (the

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/vpavlin/shrooms/internal/disco"
 	"github.com/vpavlin/shrooms/internal/hosts"
 	"github.com/vpavlin/shrooms/internal/mesh"
 	"github.com/vpavlin/shrooms/internal/rln"
@@ -692,7 +691,7 @@ func cmdPaths(args []string) error {
 			switch {
 			case path.Selected:
 				mark = "  <- in use"
-			case !pongFresh(path.LastPong, now):
+			case !path.Fresh:
 				mark = "  stale"
 			}
 			fmt.Fprintf(w, "  %s\t%dms\t%s\t%s\n", path.Addr, path.RTTMs, path.LastPong, mark)
@@ -704,7 +703,7 @@ func cmdPaths(args []string) error {
 		// announce with no endpoints in it — was printed only for peers with
 		// no history at all. Seen as four rows, all hours old, nothing
 		// current, and nothing saying so.
-		if newest, ok := newestPong(p.Paths); ok && !pongFresh(newest.Format(time.RFC3339), now) {
+		if newest, ok := newestPong(p.Paths); ok && !anyFresh(p.Paths) {
 			fmt.Printf("  none of these is current — newest pong %s ago\n",
 				now.Sub(newest).Round(time.Second))
 			fmt.Print(announcedLine(p))
@@ -771,15 +770,15 @@ func announcedLine(p peerStatus) string {
 	return fmt.Sprintf("  announced: %v\n", p.Endpoints)
 }
 
-// pongFresh is the daemon's own standard for a working path, applied to the
-// timestamp the status payload carries: a pong older than disco.PathFresh is
-// not a path in use, whatever the table looks like.
-func pongFresh(lastPong string, now time.Time) bool {
-	t, err := time.Parse(time.RFC3339, lastPong)
-	if err != nil {
-		return false
+// anyFresh reports a path the daemon still counts as working. Its verdict, not
+// the pong's age: how old a pong may be depends on whether the peer is idle.
+func anyFresh(paths []pathStatus) bool {
+	for _, path := range paths {
+		if path.Fresh {
+			return true
+		}
 	}
-	return now.Sub(t) < disco.PathFresh
+	return false
 }
 
 // newestPong is the most recent answer among a peer's paths, if any parses.

@@ -15,22 +15,24 @@ import (
 // Seen as four rows, all hours old, no "in use" marker, and nothing on the
 // screen saying the phone was announcing nothing.
 
-func peerPayload(lastPong string, endpoints string) string {
+// fresh is the daemon's verdict on both paths, which the command prints
+// rather than judging the pong's age itself.
+func peerPayload(lastPong string, fresh bool, endpoints string) string {
 	return fmt.Sprintf(`{
 	  "peers": [{
 	    "name": "pixel", "overlay": "fd89::1",
 	    "endpoints": %s,
 	    "paths": [
-	      {"addr": "192.168.7.36:51820", "rtt_ms": 89, "last_pong": %q, "selected": false},
-	      {"addr": "[2001:db8::1c]:51820", "rtt_ms": 89, "last_pong": %q, "selected": false}
+	      {"addr": "192.168.7.36:51820", "rtt_ms": 89, "last_pong": %q, "selected": false, "fresh": %t},
+	      {"addr": "[2001:db8::1c]:51820", "rtt_ms": 89, "last_pong": %q, "selected": false, "fresh": %t}
 	    ]
 	  }]
-	}`, endpoints, lastPong, lastPong)
+	}`, endpoints, lastPong, fresh, lastPong, fresh)
 }
 
 func TestPathsSaysWhenNoPathIsCurrent(t *testing.T) {
 	old := time.Now().Add(-3 * time.Hour).UTC().Format(time.RFC3339)
-	sock := statusSocket(t, peerPayload(old, "[]"))
+	sock := statusSocket(t, peerPayload(old, false, "[]"))
 
 	out := captureStdout(t, func() {
 		if err := cmdPaths([]string{"--socket", sock, "pixel"}); err != nil {
@@ -53,7 +55,7 @@ func TestPathsSaysWhenNoPathIsCurrent(t *testing.T) {
 // offered with what answered.
 func TestPathsShowsWhatAStalePeerAnnounced(t *testing.T) {
 	old := time.Now().Add(-3 * time.Hour).UTC().Format(time.RFC3339)
-	sock := statusSocket(t, peerPayload(old, `["[2a00:db8::7]:51820"]`))
+	sock := statusSocket(t, peerPayload(old, false, `["[2a00:db8::7]:51820"]`))
 
 	out := captureStdout(t, func() {
 		if err := cmdPaths([]string{"--socket", sock}); err != nil {
@@ -69,7 +71,7 @@ func TestPathsShowsWhatAStalePeerAnnounced(t *testing.T) {
 // every healthy table into a warning.
 func TestPathsStaysQuietWhileAPathIsCurrent(t *testing.T) {
 	fresh := time.Now().UTC().Format(time.RFC3339)
-	sock := statusSocket(t, peerPayload(fresh, "[]"))
+	sock := statusSocket(t, peerPayload(fresh, true, "[]"))
 
 	out := captureStdout(t, func() {
 		if err := cmdPaths([]string{"--socket", sock}); err != nil {

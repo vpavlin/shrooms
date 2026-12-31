@@ -833,6 +833,9 @@ type pathStatus struct {
 	RTTMs    int64  `json:"rtt_ms"`
 	LastPong string `json:"last_pong"`
 	Selected bool   `json:"selected"`
+	// Fresh is the daemon's verdict, which a reader cannot work out from
+	// LastPong: an idle peer's path is trusted for longer.
+	Fresh bool `json:"fresh"`
 }
 
 type rendezvousStatus struct {
@@ -1883,6 +1886,7 @@ func serveControl(ctx context.Context, log *slog.Logger, path string, instances 
 						RTTMs:    path.RTT.Milliseconds(),
 						LastPong: path.LastPong.Format(time.RFC3339),
 						Selected: hasBest && path.Addr == best.Addr,
+						Fresh:    m.PathFresh(p.ID(), path, now),
 					})
 				}
 				if st, ok := stats[p.WGPub.String()]; ok {
