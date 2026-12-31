@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -291,6 +292,10 @@ type Mesh struct {
 	// noticing an expiry asks for one resync rather than one every probe tick
 	// for as long as the peer stays in the roster. Guarded by mu, like expiry.
 	expiredDropped map[string]bool
+
+	// lapsed holds devices refused only because their credential expired
+	// (lapsed.go), by device key in hex. Guarded by mu.
+	lapsed map[string]lapsedMember
 
 	// authority is the set of admin keys this mesh trusts, or nil when
 	// membership is still the network key alone. Both worlds run at once
@@ -940,6 +945,12 @@ func (m *Mesh) checkMembership(a *control.Announce, now time.Time) error {
 		return fmt.Errorf("unreadable credential: %w", err)
 	}
 	if err := cred.VerifyBy(m.authority, c, now); err != nil {
+		// Expired is the last thing VerifyBy checks, so this credential is
+		// one this mesh signed. The device stays refused, and is kept where
+		// a renewal can find it.
+		if errors.Is(err, cred.ErrExpired) {
+			m.noteLapsed(a, c, now)
+		}
 		return err
 	}
 	if !bytes.Equal(c.DevicePub, a.DevicePub) {
@@ -983,6 +994,7 @@ func (m *Mesh) checkMembership(a *control.Announce, now time.Time) error {
 	// A renewal arrived: this peer may be carried again, and if it expires
 	// once more that is a new event worth acting on.
 	delete(m.expiredDropped, hex.EncodeToString(a.DevicePub))
+	delete(m.lapsed, id)
 	m.mu.Unlock()
 	return nil
 }
@@ -1001,6 +1013,10 @@ type Member struct {
 	// revocation — it fell off the control plane one rotation later, with
 	// nothing to say why. Empty for a member whose credential has none.
 	SealPub []byte
+	// Lapsed is a device outside the roster, known only from announces
+	// refused because its credential expired (lapsed.go). A sweep renews it
+	// only when asked to.
+	Lapsed bool
 }
 
 // Members reports every device this node knows to be on the mesh, itself
@@ -1030,7 +1046,9 @@ func (m *Mesh) Members() []Member {
 	if m.st.Identity.SealPub != (identity.WGKey{}) {
 		out[0].SealPub = append([]byte(nil), m.st.Identity.SealPub[:]...)
 	}
+	inRoster := map[string]bool{}
 	for _, p := range m.roster.Peers() {
+		inRoster[p.ID()] = true
 		mem := Member{DevicePub: p.DevicePub, WGPub: p.WGPub[:], Name: p.Name,
 			SealPub: seals[hex.EncodeToString(p.DevicePub)]}
 		if t, ok := exp[p.ID()]; ok {
@@ -1038,7 +1056,7 @@ func (m *Mesh) Members() []Member {
 		}
 		out = append(out, mem)
 	}
-	return out
+	return append(out, m.lapsedMembers(inRoster)...)
 }
 
 // SelfExpiry is when this device's own credential runs out, or the zero time
@@ -1236,6 +1254,26 @@ func (m *Mesh) loadRevocations() {
 	if kept > 0 {
 		m.log.Info("restored revocations", "count", kept)
 	}
+	for _, f := range m.st.ForgottenRevocations(m.networkID) {
+		pub, err := hex.DecodeString(f.DevicePub)
+		if err != nil || len(pub) != 32 {
+			continue
+		}
+		m.revoked.Restore(cred.Tombstone{DevicePub: pub, Serial: f.Serial, Forgotten: time.Unix(f.Forgotten, 0)})
+	}
+}
+
+// saveTombstones writes down which devices were revoked once (cred.Tombstone).
+// The caller decides what a failure costs, so it is returned, not only logged.
+func (m *Mesh) saveTombstones() error {
+	ts := m.revoked.Tombstones()
+	out := make([]state.ForgottenRevocation, 0, len(ts))
+	for _, t := range ts {
+		out = append(out, state.ForgottenRevocation{
+			DevicePub: hex.EncodeToString(t.DevicePub), Serial: t.Serial, Forgotten: t.Forgotten.Unix()})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].DevicePub < out[j].DevicePub })
+	return m.st.SetForgottenRevocations(m.networkID, out)
 }
 
 // saveRevocations writes the list back, so a restart does not re-admit a device
@@ -1405,6 +1443,7 @@ func (m *Mesh) applyRevocation(raw []byte, now time.Time) (bool, error) {
 		"device", hex.EncodeToString(r.DevicePub)[:16], "serial", r.Serial)
 	// Drop it now rather than waiting for its announce to lapse.
 	m.roster.Forget(r.DevicePub)
+	m.forgetLapsed(r.DevicePub)
 	// And whatever bootstrap address it published: it would otherwise stay
 	// for a month, and could be the one an invite offers (auditor,
 	// 2026-10-20).
@@ -1875,8 +1914,17 @@ func (m *Mesh) pruneForgotten(now time.Time) {
 	// and not on disk would grow back at the next restart.
 	if n := m.revoked.Prune(now); n > 0 {
 		m.log.Info("forgot revocations whose credentials expired anyway", "count", n)
-		m.saveRevocations()
+		// Tombstones first: a crash between the two writes leaves a device
+		// both revoked and remembered, not neither. For the same reason the
+		// revocations stay on disk when the tombstones could not be written:
+		// the next start loads them and buries them again.
+		if err := m.saveTombstones(); err != nil {
+			m.log.Error("could not persist which devices were revoked once; keeping their revocations on disk until it can be", "err", err)
+		} else {
+			m.saveRevocations()
+		}
 	}
+	m.pruneLapsed(now)
 
 	gone := m.roster.Prune(now)
 	if len(gone) == 0 {

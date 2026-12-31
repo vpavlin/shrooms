@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/vpavlin/shrooms/internal/cred"
+	"github.com/vpavlin/shrooms/internal/mesh"
 )
 
 // Renewal (ADR-018).
@@ -43,6 +45,7 @@ type memberJSON struct {
 	SealPub   string `json:"seal_pub,omitempty"`
 	Name      string `json:"name"`
 	NotAfter  int64  `json:"not_after,omitempty"`
+	Lapsed    bool   `json:"lapsed,omitempty"`
 }
 
 func cmdAdminRenew(args []string) error {
@@ -54,6 +57,7 @@ func cmdAdminRenew(args []string) error {
 	sock := fs.String("socket", DefaultSocket, "control socket of the local daemon")
 	within := fs.Duration("within", renewWindow, "renew credentials expiring within this")
 	all := fs.Bool("all", false, "renew every member, however long they have left")
+	lapsedArg := fs.String("lapsed", "", "also renew this device, back after its credential expired: its `name` or the start of its device key (several: a,b)")
 	life := fs.Duration("life", cred.DefaultLife, "how long the new credentials last")
 	dry := fs.Bool("dry-run", false, "say what would be renewed and stop")
 	if err := fs.Parse(args); err != nil {
@@ -73,11 +77,33 @@ func cmdAdminRenew(args []string) error {
 		return errors.New("the daemon knows of no members, which cannot include itself — is it running?")
 	}
 
+	var lapsed []string
+	for _, name := range strings.Split(*lapsedArg, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			lapsed = append(lapsed, name)
+		}
+	}
+	// Before anything is signed: a name that matches no lapsed device, or
+	// several, renews nobody.
+	picked, err := mesh.PickLapsed(lapsedOf(members), lapsed)
+	if err != nil {
+		return err
+	}
+
 	now := time.Now()
 	var renewed, skipped int
+	var lapsedLeft []string
 	for _, mem := range members {
 		left := time.Unix(mem.NotAfter, 0).Sub(now)
 		switch {
+		case mem.Lapsed && !picked[mem.DevicePub]:
+			// Renewed only by name: it may be a device that was lost and left
+			// to expire.
+			fmt.Printf("  %-16s lapsed %s ago, not renewed\n", nameOf(mem), (-left).Round(time.Hour))
+			lapsedLeft = append(lapsedLeft, lapsedRefOf(mem))
+			continue
+		case mem.Lapsed:
+			fmt.Printf("  %-16s lapsed %s ago\n", nameOf(mem), (-left).Round(time.Hour))
 		case mem.NotAfter == 0:
 			// Never seen a credential from them: either they hold none, or
 			// they have not announced since this node started. Renewing is
@@ -137,7 +163,35 @@ func cmdAdminRenew(args []string) error {
 		fmt.Println("now picks its own up from the next sweep, which is why renewal")
 		fmt.Printf("starts %s before expiry rather than on the day.\n", renewWindow)
 	}
+	if len(lapsedLeft) > 0 {
+		fmt.Printf("\n%d lapsed and still announcing, not renewed. For one you still hold,\n", len(lapsedLeft))
+		fmt.Println("while it is online:")
+		for _, ref := range lapsedLeft {
+			fmt.Printf("  shrooms admin renew --lapsed %s\n", ref)
+		}
+	}
 	return nil
+}
+
+// lapsedOf is the lapsed members as mesh.PickLapsed takes them.
+func lapsedOf(members []memberJSON) []mesh.Member {
+	var out []mesh.Member
+	for _, mem := range members {
+		if !mem.Lapsed {
+			continue
+		}
+		pub, err := hex.DecodeString(mem.DevicePub)
+		if err != nil {
+			continue
+		}
+		out = append(out, mesh.Member{DevicePub: pub, Name: mem.Name, Lapsed: true})
+	}
+	return out
+}
+
+func lapsedRefOf(mem memberJSON) string {
+	pub, _ := hex.DecodeString(mem.DevicePub)
+	return mesh.LapsedRef(mesh.Member{DevicePub: pub, Name: mem.Name})
 }
 
 func nameOf(m memberJSON) string {

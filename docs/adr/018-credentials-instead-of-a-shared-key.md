@@ -170,6 +170,40 @@ A device receiving its own keeps whichever credential lasts longer — a sweep m
 reissue while an older one is still in flight — and announces immediately, so
 peers stop checking against the credential it has replaced.
 
+**A device that returns after its expiry is renewed only by name.** Its
+announces are refused before the roster, and the roster was all the sweep
+asked about, so the sweep could never see the device that needed it most: a
+phone back from a month away stayed off the mesh while `admin renew` renewed
+the admin's own node and reported nobody else. A node now keeps such a device
+on a separate list, off the data plane: one whose credential this mesh signed,
+names the keys that signed the announce, is not revoked, and fails only on its
+date. Status shows it as expired, with the command that renews it.
+
+Expiry stays the backstop, in two ways.
+
+- **Expiry is final for anything revoked.** A revocation is dropped once the
+  credentials it withdrew have expired (`admin revoke --keep-for`, by default
+  a day past the credential life), and from then on a revoked device that
+  keeps announcing would look like a lapsed one. So a node keeps a tombstone
+  of every revocation it forgets: the device key, the serial it reached and
+  the date, for good, in `revoked-once-<mesh>.json` beside the revocations. A
+  device with a tombstone covering its credential is never listed as lapsed.
+- **A lapsed device comes back only by name.** `shrooms admin renew --lapsed
+  NAME` renews one device, by its name or the start of its device key; the
+  sweep lists the lapsed ones and renews none. A lost device that was left to
+  expire and never revoked can still be renewed this way while it announces.
+  That is the power the admin already has with a hand-issued credential, and
+  like that it takes a decision about the one device.
+
+A tombstone is not signed and each node keeps its own: a node that joined
+after a revocation was forgotten has none for it. Tombstones also start with
+the version that added them: a revocation a node forgot before it was
+upgraded left none, so that device can still be listed as lapsed, and the
+admin has to know it by its name. The list that matters is
+the one on the node the admin renews from. The lapsed list is held in memory,
+bounded, and drops a device not heard for `ForgetAfter`. Delivery is
+unchanged, so the device has to be online when the sweep runs.
+
 **What is deliberately not built is renewal with nobody present.** That needs a
 signing key that is online, which is a different security posture from an admin
 key used a handful of times a year, and it is the thing a Keycard
